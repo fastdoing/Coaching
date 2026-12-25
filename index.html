@@ -120,12 +120,11 @@ const DEFAULT_PRODUCTS = [
 const COMP_PALETTE = ["#fef3c7", "#ffe4e6", "#ede9fe", "#ffedd5", "#fae8ff", "#fef9c3"];
 
 const PRESET = {
-  geminiKey: "AQ.Ab8RN6IH_v98hO940Cl6FZA_OP3k34WaFydjjgjVAKOViYWAog",
+  geminiKey: "",
   sheetUrl: "https://script.google.com/macros/s/AKfycbzF4AjvspnufFTMLJdnaxq0gb_q8Di89zKnwzo6n5O6fk4_noPM1zerVMA4KJwlTA5U/exec",
-  syncToken: "coaching1234"
+  syncToken: ""
 };
 function applyPreset(data) {
-  if (data.settings.preset !== 1) Object.assign(data.settings, { sheetUrl: PRESET.sheetUrl, syncToken: PRESET.syncToken, preset: 1 });
   for (const k in PRESET) if (!data.settings[k]) data.settings[k] = PRESET[k];
   if (/gemini-(1|2)\./.test(data.settings.geminiModel)) data.settings.geminiModel = "gemini-3.5-flash-lite";
   return data;
@@ -237,15 +236,23 @@ function classifyDoctor(d) {
 }
 
 // GEMINI API
+// AI goes through the Google Script, which holds the key. A key typed in Settings is only a fallback.
+async function geminiFetch(model, body) {
+  const { sheetUrl, syncToken } = db.settings, key = db.settings.geminiKey?.trim();
+  if (sheetUrl && syncToken) {
+    const out = await (await fetch(sheetUrl, { method: "POST", body: JSON.stringify({ action: "ai", token: syncToken, model, body }) })).json();
+    if (out.status === "denied") throw new Error("Wrong sync password");
+    if (out.status !== "ai") throw new Error(out.message || "Update Code.gs and deploy a new version");
+    return { ok: out.code === 200, text: async () => out.text, json: async () => JSON.parse(out.text) };
+  }
+  if (!key) throw new Error("Enter the sync password in API & Sheet settings.");
+  return fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+    method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key }, body: JSON.stringify(body) });
+}
+
 async function callGemini(prompt, maxTokens = 800) {
-  const key = db.settings.geminiKey?.trim();
-  if (!key) throw new Error("Gemini API key missing. Add it in Admin > Settings.");
   const model = db.settings.geminiModel || "gemini-3.5-flash-lite";
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { maxOutputTokens: maxTokens } })
-  });
+  const r = await geminiFetch(model, { contents: [{ parts: [{ text: prompt }] }], generationConfig: { maxOutputTokens: maxTokens } });
   if (!r.ok) throw new Error("Gemini error: " + (await r.text()).slice(0, 160));
   const j = await r.json();
   return (j.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("");
@@ -852,10 +859,7 @@ async function fillAnswers() {
   if (filling || savedAnswers() || answerFailed[key]) return;
   filling = true;
   try {
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${db.settings.geminiModel}:generateContent`, {
-      method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": db.settings.geminiKey?.trim() },
-      body: JSON.stringify({ tools: [{ google_search: {} }], generationConfig: { maxOutputTokens: 8000 }, contents: [{ parts: [{ text: `Search and write pharma rep training. Answer each numbered heading directly in simple English, 2 to 5 short lines, using prescribing information, guidelines and published trials, naming the reference. Never invent a figure; write "not found". Start each answer with a line containing only ### and there must be exactly ${subs.length} answers in this order:\n${subs.map((x, i) => (i + 1) + ". " + x.p + " - " + TOPICS[x.t][0] + " - " + x.h).join("\n")}` }] }] })
-    });
+    const r = await geminiFetch(db.settings.geminiModel, { tools: [{ google_search: {} }], generationConfig: { maxOutputTokens: 8000 }, contents: [{ parts: [{ text: `Search and write pharma rep training. Answer each numbered heading directly in simple English, 2 to 5 short lines, using prescribing information, guidelines and published trials, naming the reference. Never invent a figure; write "not found". Start each answer with a line containing only ### and there must be exactly ${subs.length} answers in this order:\n${subs.map((x, i) => (i + 1) + ". " + x.p + " - " + TOPICS[x.t][0] + " - " + x.h).join("\n")}` }] }] });
     if (!r.ok) throw new Error();
     const c = (await r.json()).candidates?.[0];
     const parts = (c?.content?.parts || []).map(p => p.text || "").join("").split(/^###.*$/m).slice(1).map(x => x.trim());
