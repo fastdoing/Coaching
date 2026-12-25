@@ -1,0 +1,1245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rose Biological HUB</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
+  <script>window.XLSX || document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"><\/script>')</script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+    body { font-family: 'Plus Jakarta Sans', sans-serif; background: #f8fafc; color: #0f172a; }
+    .glass-nav { backdrop-filter: blur(12px); background: rgba(255,255,255,0.92); }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 1rem; box-shadow: 0 4px 20px -6px rgba(15,23,42,0.06); }
+    .tab-active { background: linear-gradient(135deg, #0f766e, #0d9488); color: #fff; box-shadow: 0 6px 16px -4px rgba(13,148,136,0.45); }
+    .tree-line { border-left: 2px dashed #cbd5e1; margin-left: 14px; padding-left: 16px; }
+    .badge { font-size: 0.7rem; padding: 2px 9px; border-radius: 9999px; font-weight: 700; letter-spacing: 0.02em; }
+    .modal-bg { background: rgba(15, 23, 42, 0.6); backdrop-filter: blur(4px); }
+    /* Doctor color-coding rules */
+    .dr-white { background: #ffffff; border-left: 5px solid #94a3b8; }
+    .dr-green { background: #dcfce7; border-left: 5px solid #16a34a; }
+    .dr-disease { background: #e0f2fe; border-left: 5px solid #0284c7; }
+    img, pre { max-width: 100%; }
+    pre { overflow-wrap: anywhere; }
+    @media (max-width: 767px) {
+      #appShell header { position: static; }
+      #navBar { top: 0; }
+      #viewRoot { padding: 12px; }
+      input, select, textarea { font-size: 16px !important; min-width: 0; }
+      #appShell button { min-height: 40px; }
+    }
+  </style>
+</head>
+<body class="min-h-screen">
+
+  <!-- LOGIN -->
+  <div id="loginScreen" class="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-slate-950 via-teal-950 to-slate-900">
+    <div class="w-full max-w-md bg-white rounded-3xl shadow-2xl p-8 border border-slate-100">
+      <div class="text-center mb-6">
+        <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-br from-teal-600 to-emerald-500 text-white font-extrabold text-xl shadow-lg mb-3">RB</div>
+        <h1 class="text-2xl font-extrabold tracking-tight text-slate-900">Rose Biological HUB</h1>
+      </div>
+      <form id="loginForm" class="space-y-4">
+        <div>
+          <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Username</label>
+          <input id="loginUser" required autocapitalize="none" autocorrect="off" spellcheck="false" class="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 outline-none text-sm" />
+        </div>
+        <div>
+          <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">PIN Code</label>
+          <input id="loginPin" type="password" required class="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 outline-none text-sm" />
+        </div>
+        <button class="w-full py-3 rounded-xl bg-gradient-to-r from-teal-700 to-emerald-600 hover:opacity-95 text-white font-bold text-sm shadow-lg transition">Login</button>
+      </form>
+      <div id="loginError" class="hidden mt-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl p-2.5 text-center font-medium"></div>
+    </div>
+  </div>
+
+  <!-- SHELL -->
+  <div id="appShell" class="hidden min-h-screen flex flex-col">
+    <header class="bg-slate-950 text-white px-4 md:px-6 py-3 flex flex-wrap items-center justify-between gap-3 sticky top-0 z-30 border-b border-slate-800">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-teal-400 to-emerald-500 text-slate-950 font-extrabold flex items-center justify-center">RB</div>
+        <div>
+          <div class="font-bold text-sm leading-tight">Rose Biological Hub <span class="text-[10px] px-1.5 py-0.5 rounded bg-teal-500/20 text-teal-300 ml-1">v2.9</span></div>
+          <div id="userMeta" class="text-[11px] text-slate-400"></div>
+        </div>
+      </div>
+      <div class="flex items-center gap-2 flex-wrap">
+        <span id="syncPill" class="text-[11px] px-2.5 py-1 rounded-full bg-slate-800 text-slate-300">Local Ready</span>
+        <button onclick="syncToSheet(true)" class="text-xs px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 font-semibold">Sync now</button>
+        <button onclick="logout()" class="text-xs px-3 py-1.5 rounded-lg bg-rose-600/90 hover:bg-rose-600 font-semibold">Logout</button>
+      </div>
+    </header>
+
+    <nav id="navBar" class="glass-nav border-b border-slate-200 px-4 md:px-6 py-2.5 flex gap-2 overflow-x-auto sticky top-[58px] z-20"></nav>
+    <main id="viewRoot" class="flex-1 p-4 md:p-6 max-w-7xl w-full mx-auto space-y-6"></main>
+  </div>
+
+  <!-- LOGIN ASSIGNMENTS MODAL -->
+  <div id="assignModal" class="hidden fixed inset-0 modal-bg z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl">
+      <div class="flex justify-between items-center mb-3">
+        <h3 class="font-extrabold text-lg text-slate-900">Today's Assigned Tasks</h3>
+        <button onclick="document.getElementById('assignModal').classList.add('hidden')" class="text-slate-400 text-2xl leading-none">&times;</button>
+      </div>
+      <div id="assignModalBody" class="space-y-2.5 max-h-80 overflow-y-auto"></div>
+      <button onclick="document.getElementById('assignModal').classList.add('hidden')" class="mt-4 w-full py-2.5 rounded-xl bg-teal-700 text-white font-semibold text-sm">Continue to Dashboard</button>
+    </div>
+  </div>
+
+  <!-- QUICK AI MODAL -->
+  <div id="quickAiModal" class="hidden fixed inset-0 modal-bg z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-xl w-full p-6 shadow-2xl">
+      <div class="flex justify-between items-center mb-3">
+        <h3 class="font-extrabold text-lg text-teal-900">On-the-Spot AI Probing & Pitch</h3>
+        <button onclick="document.getElementById('quickAiModal').classList.add('hidden')" class="text-slate-400 text-2xl leading-none">&times;</button>
+      </div>
+      <textarea id="quickAiIn" rows="3" placeholder="Ask for 30s/60s pitch, probing question, or competitor objection counter..." class="w-full border rounded-xl p-3 text-sm outline-none focus:ring-2 focus:ring-teal-500"></textarea>
+      <div class="flex gap-2 mt-3">
+        <button onclick="runQuickAi()" class="px-4 py-2 rounded-xl bg-teal-700 text-white text-sm font-semibold">Ask Gemini</button>
+        <button onclick="document.getElementById('quickAiModal').classList.add('hidden')" class="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-sm font-semibold">Close</button>
+      </div>
+      <pre id="quickAiOut" class="hidden mt-4 p-3.5 rounded-xl bg-slate-50 border text-xs whitespace-pre-wrap max-h-72 overflow-y-auto"></pre>
+    </div>
+  </div>
+
+<script>
+const DB_VERSION = 2;
+const DEFAULT_PRODUCTS = [
+  "Rexeva 60mg (Denosumab PFS)",
+  "Denosu 120mg (Denosumab)",
+  "Dalimab 40mg/0.8ml PFS (Adalimumab)",
+  "Upada ER 15mg (Upadacitinib)",
+  "Actinib 5mg (Tofacitinib)",
+  "Tuximab (Rituximab)",
+  "Cizumab (Bevacizumab)",
+  "Nexfil (Filgrastim)"
+];
+
+const COMP_PALETTE = ["#fef3c7", "#ffe4e6", "#ede9fe", "#ffedd5", "#fae8ff", "#fef9c3"];
+
+const PRESET = {
+  geminiKey: "AQ.Ab8RN6IH_v98hO940Cl6FZA_OP3k34WaFydjjgjVAKOViYWAog",
+  sheetUrl: "https://script.google.com/macros/s/AKfycbzF4AjvspnufFTMLJdnaxq0gb_q8Di89zKnwzo6n5O6fk4_noPM1zerVMA4KJwlTA5U/exec",
+  syncToken: "coaching1234"
+};
+function applyPreset(data) {
+  if (data.settings.preset !== 1) Object.assign(data.settings, { sheetUrl: PRESET.sheetUrl, syncToken: PRESET.syncToken, preset: 1 });
+  for (const k in PRESET) if (!data.settings[k]) data.settings[k] = PRESET[k];
+  if (/gemini-(1|2)\./.test(data.settings.geminiModel)) data.settings.geminiModel = "gemini-3.5-flash-lite";
+  return data;
+}
+
+function freshDB() {
+  return {
+    version: DB_VERSION,
+    settings: { geminiKey: "", geminiModel: "gemini-3.5-flash-lite", sheetUrl: "", syncToken: "", products: [...DEFAULT_PRODUCTS] },
+    users: [
+      { id: "u_admin", name: "System Admin", username: "admin", pin: "1234", role: "ADMIN", parentId: null, territory: "HQ" },
+      { id: "u_bm1", name: "Business Manager", username: "bm1", pin: "1111", role: "BM", parentId: "u_admin", territory: "National" },
+      { id: "u_sm1", name: "Sales Manager 1", username: "sm1", pin: "2222", role: "SM", parentId: "u_bm1", territory: "South Punjab" },
+      { id: "u_rm1", name: "Regional Manager (Multan)", username: "rm1", pin: "3333", role: "RM", parentId: "u_sm1", territory: "Multan" },
+      { id: "u_mr1", name: "MR 1 - Multan", username: "mr1", pin: "4401", role: "MR", parentId: "u_rm1", territory: "Multan" },
+      { id: "u_mr2", name: "MR 2 - Bahawalpur", username: "mr2", pin: "4402", role: "MR", parentId: "u_rm1", territory: "Bahawalpur" },
+      { id: "u_mr3", name: "MR 3 - Rahim Yar Khan", username: "mr3", pin: "4403", role: "MR", parentId: "u_rm1", territory: "Rahim Yar Khan" }
+    ],
+    doctors: [],
+    calls: [],
+    competitors: [],
+    dailyCoaching: { mr: { date: "", lines: "" }, rm: { date: "", lines: "" } },
+    weeklyQuiz: { weekKey: "", questions: [], results: [] },
+    assignments: [],
+    weeklyPlans: [],
+    feedback: [],
+    auditLogs: []
+  };
+}
+
+let db = applyPreset( (() => {
+  try {
+    const raw = JSON.parse(localStorage.getItem("rb_hub_v2") || "null");
+    if (!raw) return freshDB();
+    return { ...freshDB(), ...raw, settings: { ...freshDB().settings, ...(raw.settings || {}) } };
+  } catch { return freshDB(); }
+})());
+
+let currentUser = null;
+let activeTab = "";
+let assignSub = "RM";
+let filters = {
+  mrId: "ALL", city: "ALL", product: "ALL", competitor: "ALL",
+  potential: "ALL", colorMode: "ALL", cadence: "MONTHLY", minPacks: 1, maxPacks: 100000
+};
+
+function saveDB(msg = "") {
+  stampChanges();
+  scheduleSync();
+  localStorage.setItem("rb_hub_v2", JSON.stringify(db));
+  if (msg) logAudit(msg);
+}
+function logAudit(action) {
+  db.auditLogs.unshift({ at: new Date().toISOString(), actor: currentUser?.username || "system", action });
+  db.auditLogs = db.auditLogs.slice(0, 120);
+  localStorage.setItem("rb_hub_v2", JSON.stringify(db));
+}
+function todayStr() { return new Date().toISOString().split("T")[0]; }
+function uid(p="id") { return p + "_" + Math.random().toString(36).slice(2, 9); }
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
+function weekKey() {
+  const d = new Date(), j = new Date(d.getFullYear(), 0, 1);
+  return d.getFullYear() + "-W" + Math.ceil((((d - j) / 86400000) + j.getDay() + 1) / 7);
+}
+
+function seedDemoData() {
+  db.doctors = [
+    { id: "d1", mrId: "u_mr1", city: "Multan", name: "Dr. Tariq Mehmood", specialty: "Rheumatologist", hospital: "Nishtar", potential: "High", profile: "Key RA prescriber", ourProducts: ["Dalimab 40mg/0.8ml PFS (Adalimumab)"], p1: "Dalimab 40mg/0.8ml PFS (Adalimumab)", p2: "Upada ER 15mg (Upadacitinib)", p3: "", disease: "Rheumatoid Arthritis", compBrand: "", compPacksDaily: 0, compPacksMonthly: 0, reason: "" },
+    { id: "d2", mrId: "u_mr1", city: "Multan", name: "Dr. Nadia Siddiqui", specialty: "Orthopedic", hospital: "Bakhtawar", potential: "High", profile: "Osteoporosis clinic", ourProducts: [], p1: "Rexeva 60mg (Denosumab PFS)", p2: "", p3: "", disease: "Osteoporosis", compBrand: "Prolia-Gen", compPacksDaily: 2, compPacksMonthly: 45, reason: "Price discount" },
+    { id: "d3", mrId: "u_mr2", city: "Bahawalpur", name: "Dr. Kamran Gill", specialty: "Oncologist", hospital: "BVH", potential: "Medium", profile: "GI & CRC cases", ourProducts: [], p1: "Cizumab (Bevacizumab)", p2: "", p3: "", disease: "Colorectal Cancer", compBrand: "", compPacksDaily: 0, compPacksMonthly: 0, reason: "Different salt in use" },
+    { id: "d4", mrId: "u_mr3", city: "Rahim Yar Khan", name: "Dr. Sana Qureshi", specialty: "", hospital: "", potential: "", profile: "", ourProducts: [], p1: "", p2: "", p3: "", disease: "", compBrand: "", compPacksDaily: 0, compPacksMonthly: 0, reason: "" }
+  ];
+  db.competitors = [
+    { id: "c1", mrId: "u_mr1", ourProduct: "Rexeva 60mg (Denosumab PFS)", brandName: "Prolia-Gen", company: "BioGenix", price: "PKR 24,000", strategy: "Bonus stock", positive: "Cold chain", negative: "Stockouts", distribution: "Partial" }
+  ];
+  saveDB("Loaded demo dataset");
+  alert("Demo data loaded. Sign in as admin / 1234 or mr1 / 4401.");
+}
+
+// COLOR CLASSIFICATION ENGINE
+function competitorColor(brand) {
+  if (!brand) return null;
+  let h = 0;
+  for (let i = 0; i < brand.length; i++) h = (h * 31 + brand.charCodeAt(i)) % COMP_PALETTE.length;
+  return COMP_PALETTE[h];
+}
+
+function classifyDoctor(d) {
+  const hasPot = !!(d.potential && d.potential.trim());
+  const hasProf = !!(d.profile && d.profile.trim());
+  const hasOur = Array.isArray(d.ourProducts) && d.ourProducts.length > 0;
+  const hasComp = !!(d.compBrand && d.compBrand.trim());
+  const hasDisease = !!(d.disease && d.disease.trim());
+
+  if (!hasPot && !hasProf && !hasOur && !hasComp) {
+    return { key: "WHITE", label: "Missing Profile/Potential", cssClass: "dr-white", bg: "#ffffff" };
+  }
+  if (hasOur) {
+    return { key: "GREEN", label: "Our Brand Prescriber", cssClass: "dr-green", bg: "#dcfce7" };
+  }
+  if (hasComp) {
+    const hex = competitorColor(d.compBrand.trim().toLowerCase());
+    return { key: "COMP", label: `Competitor: ${d.compBrand}`, cssClass: "", bg: hex, style: `background:${hex};border-left:5px solid #d97706;` };
+  }
+  if (hasDisease) {
+    return { key: "DISEASE", label: "Same Disease / Different Salt", cssClass: "dr-disease", bg: "#e0f2fe" };
+  }
+  return { key: "WHITE", label: "Missing Profile/Potential", cssClass: "dr-white", bg: "#ffffff" };
+}
+
+// GEMINI API
+async function callGemini(prompt, maxTokens = 800) {
+  const key = db.settings.geminiKey?.trim();
+  if (!key) throw new Error("Gemini API key missing. Add it in Admin > Settings.");
+  const model = db.settings.geminiModel || "gemini-3.5-flash-lite";
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { maxOutputTokens: maxTokens } })
+  });
+  if (!r.ok) throw new Error("Gemini error: " + (await r.text()).slice(0, 160));
+  const j = await r.json();
+  return (j.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("");
+}
+
+// AUTOMATIC GOOGLE SHEETS SYNC
+// MERGE: combine two copies record by record; the most recently changed one wins
+const LISTS = ["users","doctors","calls","competitors","assignments","weeklyPlans","feedback"];
+function mergeDB(base, inc) {
+  if (!base) return inc;
+  const newer = (a, b) => !a ? b : !b ? a : (b.u || 0) > (a.u || 0) ? b : a;
+  const byKey = (a, b, key) => {
+    const m = new Map();
+    (a || []).concat(b || []).forEach(r => { const k = key(r); m.set(k, newer(m.get(k), r)); });
+    return Array.from(m.values());
+  };
+  const out = Object.assign({}, base, inc);
+  out.deleted = Object.assign({}, base.deleted, inc.deleted);
+  LISTS.forEach(n => out[n] = byKey(base[n], inc[n], r => r.id || JSON.stringify(r)).filter(r => !out.deleted[r.id]));
+  out.settings = newer(base.settings, inc.settings);
+  const c = base.dailyCoaching || {}, d = inc.dailyCoaching || {};
+  const latest = (x, y, f) => !x ? y : !y ? x : String(y[f] || "") > String(x[f] || "") ? y : x;
+  out.dailyCoaching = { mr: latest(c.mr, d.mr, "date"), rm: latest(c.rm, d.rm, "date") };
+  const q = base.weeklyQuiz || {}, w = inc.weeklyQuiz || {};
+  out.weeklyQuiz = Object.assign({}, latest(q, w, "weekKey"), { results: byKey(q.results, w.results, r => r.mrId + "|" + r.weekKey) });
+  const A = base.weeklyLearning, B = inc.weeklyLearning;
+  // Newer week wins; for the same week the first one made wins, so everyone sees the same lines
+  out.weeklyLearning = !A ? B : !B ? A : A.week !== B.week ? (A.week > B.week ? A : B) : (A.at <= B.at ? A : B);
+  out.auditLogs = byKey(base.auditLogs, inc.auditLogs, r => r.at + r.actor + r.action)
+    .sort((x, y) => String(y.at).localeCompare(String(x.at))).slice(0, 120);
+  return out;
+}
+
+// Remember the last saved state, so only records you changed get a new time stamp
+let lastSyncError = "", snap = takeSnap(), syncTimer = null, syncing = false, syncAgain = false;
+function takeSnap() {
+  const s = { ids: {}, settings: JSON.stringify(db.settings) };
+  LISTS.forEach(n => (db[n] || []).forEach(r => { if (r.id) s.ids[r.id] = JSON.stringify(r); }));
+  return s;
+}
+function stampChanges() {
+  const seen = {}, now = Date.now();
+  LISTS.forEach(n => (db[n] || []).forEach(r => {
+    if (!r.id) return;
+    seen[r.id] = true;
+    if (snap.ids[r.id] !== JSON.stringify(r)) r.u = now;
+  }));
+  Object.keys(snap.ids).forEach(id => { if (!seen[id]) (db.deleted = db.deleted || {})[id] = now; });
+  if (snap.settings !== JSON.stringify(db.settings)) db.settings.u = now;
+  snap = takeSnap();
+}
+function scheduleSync() { clearTimeout(syncTimer); syncTimer = setTimeout(() => syncToSheet(), 2000); }
+
+function setPill(text, ok) {
+  const pill = document.getElementById("syncPill");
+  pill.textContent = text;
+  pill.className = "text-[11px] px-2.5 py-1 rounded-full " + (ok ? "bg-emerald-900 text-emerald-200" : "bg-amber-900 text-amber-200");
+}
+function formBusy() {
+  return [...document.querySelectorAll("#viewRoot input, #viewRoot textarea, #viewRoot select")]
+    .some(el => el === document.activeElement || ((el.tagName === "TEXTAREA" || ["text","number","password",""].includes(el.getAttribute("type") || "")) && el.tagName !== "SELECT" && el.value !== el.defaultValue));
+}
+
+async function syncToSheet(notify = false) {
+  const url = db.settings.sheetUrl?.trim();
+  if (!url) { if (notify) alert("Configure Google Apps Script Web App URL in Admin > Settings first."); return; }
+  if (syncing) { syncAgain = true; return; }
+  syncing = true;
+  if (notify) setPill("Syncing...", true);
+  try {
+    const { sheetUrl, syncToken } = db.settings;
+    const res = await fetch(url, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: "syncAll", token: syncToken, payload: { ...db, settings: { ...db.settings, syncToken: "" } } }) });
+    const out = await res.json();
+    if (out.status !== "synced" || !out.payload) throw new Error(out.status === "denied" ? "Wrong sync password" : "Update Code.gs and deploy a new version");
+    const before = JSON.stringify(db);
+    db = { ...freshDB(), ...mergeDB(out.payload, db) };
+    db.settings = { ...freshDB().settings, ...db.settings, sheetUrl: db.settings.sheetUrl || sheetUrl, syncToken: document.getElementById("sToken") ? db.settings.syncToken : syncToken };
+    applyPreset(db);
+    snap = takeSnap();
+    localStorage.setItem("rb_hub_v2", JSON.stringify(db));
+    if (currentUser) {
+      const me = db.users.find(u => u.id === currentUser.id);
+      if (!me) logout();
+      else { currentUser = me; if (before !== JSON.stringify(db) && !formBusy()) renderView(); }
+    }
+    setPill("Synced " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), true);
+  } catch (e) {
+    lastSyncError = e.message;
+    setPill("Not synced (tap)", false);
+    document.getElementById("syncPill").onclick = () => alert("Sync failed: " + lastSyncError);
+    if (notify) alert("Sync failed: " + e.message);
+  }
+  syncing = false;
+  if (syncAgain) { syncAgain = false; scheduleSync(); }
+}
+const pullFromSheet = (notify = false) => syncToSheet(notify);
+setInterval(() => syncToSheet(), 600000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden && currentUser) syncToSheet(); });
+window.addEventListener("online", () => syncToSheet());
+
+// AUTH & HIERARCHY
+document.getElementById("loginForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const u = document.getElementById("loginUser").value.trim().toLowerCase();
+  const p = document.getElementById("loginPin").value.trim();
+  await pullFromSheet(false);
+  const found = db.users.find(x => x.username.toLowerCase() === u && x.pin === p);
+  const err = document.getElementById("loginError");
+  if (!found) { err.textContent = "Invalid username or PIN."; err.classList.remove("hidden"); return; }
+  err.classList.add("hidden");
+  logAudit("Logged in");
+  localStorage.setItem("rb_session", JSON.stringify({ id: found.id, day: new Date().toDateString() }));
+  enterApp(found);
+
+  if (found.role === "MR") {
+    const tasks = db.assignments.filter(a => a.toId === found.id && a.date === todayStr() && a.status === "PENDING");
+    if (tasks.length) {
+      document.getElementById("assignModalBody").innerHTML = tasks.map(t => `<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs"><b>${esc(t.title)}</b><p class="text-slate-600 mt-1">${esc(t.details)}</p></div>`).join("");
+      document.getElementById("assignModal").classList.remove("hidden");
+    }
+  }
+});
+
+function enterApp(found, tab) {
+  currentUser = found;
+  document.getElementById("loginScreen").classList.add("hidden");
+  document.getElementById("appShell").classList.remove("hidden");
+  document.getElementById("userMeta").textContent = `${found.name} • ${found.role} • ${found.territory || "HQ"}`;
+
+  const tabs = tabsForRole(found.role);
+  activeTab = tabs.some(t => t.id === tab) ? tab : tabs[0].id;
+  renderNav(tabs);
+  renderView();
+  ensureWeek();
+}
+
+function logout() { localStorage.removeItem("rb_session"); document.getElementById("docModal")?.remove(); logAudit("Logged out"); currentUser = null; document.getElementById("appShell").classList.add("hidden"); document.getElementById("loginScreen").classList.remove("hidden"); }
+
+function tabsForRole(role) {
+  if (role === "ADMIN") return [
+    { id: "tree", label: "Tree & Users" },
+    { id: "doctors", label: "Doctors & Filters" },
+    { id: "coaching", label: "Learning" },
+    { id: "quiz", label: "Quiz Scores" },
+    { id: "rm_assign", label: "Assign & Strategy" },
+    { id: "plan", label: "Call Plan" },
+    { id: "feedback", label: "Feedback Queue" },
+    { id: "audit", label: "Audit Log" },
+    { id: "settings", label: "API & Sheet" }
+  ];
+  if (role === "MR") return [
+    { id: "mr_home", label: "Dashboard" },
+    { id: "doctors", label: "Doctors & Filters" },
+    { id: "calls", label: "Call Logger" },
+    { id: "plan", label: "Call Plan" },
+    { id: "competitors", label: "Competitors" },
+    { id: "assignments", label: "Assignments" },
+    { id: "coaching", label: "Learning" },
+    { id: "quiz", label: "Monday Quiz (10)" },
+    { id: "feedback", label: "Feedback & Contact" }
+  ];
+  return [
+    { id: "mgr_home", label: "Dashboard" },
+    { id: "doctors", label: "Doctors & Filters" },
+    { id: "rm_assign", label: "Assign & Monday Review" },
+    { id: "coaching", label: "Learning" },
+    { id: "quiz", label: "Quiz Scores" },
+    { id: "history", label: "Call History" },
+    { id: "plan", label: "Call Plan" },
+    { id: "competitors", label: "Competitors" },
+    { id: "tree", label: "Hierarchy Tree" },
+    { id: "feedback", label: "Feedback & Contact" }
+  ];
+}
+
+function renderNav(tabs) {
+  document.getElementById("navBar").innerHTML = tabs.map(t =>
+    `<button onclick="activeTab='${t.id}';renderNav(tabsForRole(currentUser.role));renderView();" class="px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition ${activeTab===t.id?'tab-active':'text-slate-600 hover:bg-slate-100'}">${t.label}</button>`
+  ).join("") + `<button onclick="document.getElementById('quickAiModal').classList.remove('hidden')" class="ml-auto px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-100 text-amber-900 hover:bg-amber-200 whitespace-nowrap">Ask AI</button>`;
+}
+
+function subordinates(id) {
+  const direct = db.users.filter(u => u.parentId === id);
+  return direct.reduce((acc, d) => acc.concat(d, subordinates(d.id)), []);
+}
+function visibleMRs() {
+  if (currentUser.role === "ADMIN") return db.users.filter(u => u.role === "MR");
+  if (currentUser.role === "MR") return [currentUser];
+  return subordinates(currentUser.id).filter(u => u.role === "MR");
+}
+
+function renderView() {
+  const r = document.getElementById("viewRoot");
+  const kept = JSON.parse(localStorage.getItem("rb_session") || "null");
+  if (kept) localStorage.setItem("rb_session", JSON.stringify({ ...kept, tab: activeTab }));
+  const map = {
+    tree: viewTree, doctors: viewDoctors, plan: viewPlan, coaching: viewCoaching, quiz: viewQuiz,
+    feedback: viewFeedback, audit: viewAudit, settings: viewSettings,
+    mr_home: viewMrHome, calls: viewCalls, competitors: viewCompetitors, assignments: viewAssignments,
+    mgr_home: viewMgrHome, rm_assign: viewRmAssign, history: viewHistory
+  };
+  r.innerHTML = (currentUser.role === "ADMIN" && activeTab === "tree" ? dailyCard() : "") + (map[activeTab] || (() => "<div class='card p-6'>Ready</div>"))();
+}
+
+// TREE (ADMIN AT TOP)
+function renderNode(u) {
+  const kids = db.users.filter(x => x.parentId === u.id);
+  const badge = { ADMIN:"bg-slate-900 text-white", BM:"bg-purple-100 text-purple-800", SM:"bg-sky-100 text-sky-800", RM:"bg-teal-100 text-teal-800", MR:"bg-amber-100 text-amber-900" }[u.role] || "bg-slate-200";
+  return `<div class="my-2">
+    <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border border-slate-200 bg-slate-50/80">
+      <div class="flex items-center gap-2 flex-wrap text-sm">
+        <span class="badge ${badge}">${u.role}</span>
+        <b>${esc(u.name)}</b>
+        <span class="text-xs text-slate-500">${esc(u.territory || "")}</span>
+        ${currentUser.role === "ADMIN" ? `<span class="text-[11px] text-slate-500 bg-white px-2 py-0.5 rounded border">user: <b>${esc(u.username)}</b> • pin: <b>${esc(u.pin)}</b></span>` : ""}
+      </div>
+      ${currentUser.role === "ADMIN" && u.role !== "ADMIN" ? `<button onclick="delUser('${u.id}')" class="text-xs text-rose-600 font-semibold hover:underline">Remove</button>` : ""}
+    </div>
+    ${kids.length ? `<div class="tree-line">${kids.map(renderNode).join("")}</div>` : ""}
+  </div>`;
+}
+
+function viewTree() {
+  const root = currentUser.role === "ADMIN" ? db.users.find(u => u.role === "ADMIN") : currentUser;
+  const parents = db.users.filter(u => u.role !== "MR").map(u => `<option value="${u.id}">${u.role} — ${esc(u.name)}</option>`).join("");
+  return `<div class="grid lg:grid-cols-3 gap-6">
+    <div class="lg:col-span-2 card p-5"><h3 class="font-extrabold text-base mb-1">Organization Hierarchy (Admin at Top)</h3><p class="text-xs text-slate-500 mb-3">Admin &rarr; BM &rarr; SM &rarr; RM &rarr; MR</p>${root ? renderNode(root) : ""}</div>
+    ${currentUser.role === "ADMIN" ? `<div class="card p-5 h-fit"><h3 class="font-extrabold text-base mb-3">Create User Seat</h3>
+      <form onsubmit="createUser(event)" class="space-y-2.5 text-sm">
+        <select id="nuRole" class="w-full border rounded-xl p-2"><option value="BM">BM</option><option value="SM">SM</option><option value="RM">RM</option><option value="MR" selected>MR</option></select>
+        <select id="nuParent" class="w-full border rounded-xl p-2">${parents}</select>
+        <input id="nuName" required placeholder="Full Name" class="w-full border rounded-xl p-2" />
+        <input id="nuCity" required placeholder="City / Territory" class="w-full border rounded-xl p-2" />
+        <div class="grid grid-cols-2 gap-2">
+          <input id="nuUser" required placeholder="Username" class="w-full border rounded-xl p-2" />
+          <input id="nuPin" required placeholder="PIN" class="w-full border rounded-xl p-2" />
+        </div>
+        <button class="w-full py-2.5 rounded-xl bg-teal-700 text-white font-bold">Create Account</button>
+      </form></div>` : ""}
+  </div>`;
+}
+function createUser(e) {
+  e.preventDefault();
+  const username = document.getElementById("nuUser").value.trim().toLowerCase();
+  if (db.users.some(u => u.username.toLowerCase() === username)) return alert("Username exists.");
+  db.users.push({ id: uid("u"), name: document.getElementById("nuName").value.trim(), username, pin: document.getElementById("nuPin").value.trim(), role: document.getElementById("nuRole").value, parentId: document.getElementById("nuParent").value, territory: document.getElementById("nuCity").value.trim() });
+  saveDB("Created user " + username); renderView();
+}
+function delUser(id) { db.users = db.users.filter(u => u.id !== id); saveDB("Removed user " + id); renderView(); }
+
+// DOCTORS + COLOR CODING + ADVANCED 1-100 DAILY/MONTHLY FILTERS
+function viewDoctors() {
+  const mrs = visibleMRs();
+  const mrIds = mrs.map(m => m.id);
+  const scoped = db.doctors.filter(d => mrIds.includes(d.mrId));
+  const cities = [...new Set(scoped.map(d => d.city).filter(Boolean))];
+  const comps = [...new Set(scoped.flatMap(d => [d.compBrand, ...(d.products || []).flatMap(l => (l.comps || []).map(c => c.brand))]).filter(Boolean))];
+
+  const filtered = scoped.filter(d => {
+    if (filters.mrId !== "ALL" && d.mrId !== filters.mrId) return false;
+    if (filters.city !== "ALL" && d.city !== filters.city) return false;
+    if (filters.product !== "ALL" && !(d.ourProducts || []).includes(filters.product) && d.p1 !== filters.product && !(d.products || []).some(l => l.product === filters.product)) return false;
+    if (filters.competitor !== "ALL" && d.compBrand !== filters.competitor && !(d.products || []).some(l => (l.comps || []).some(c => c.brand === filters.competitor))) return false;
+    if (filters.potential !== "ALL") {
+      if (filters.potential === "MISSING" && (d.potential || "").trim()) return false;
+      if (filters.potential !== "MISSING" && d.potential !== filters.potential) return false;
+    }
+    const cls = classifyDoctor(d);
+    if (filters.colorMode !== "ALL" && cls.key !== filters.colorMode) return false;
+    const packs = filters.cadence === "DAILY" ? Number(d.compPacksDaily || 0) : Number(d.compPacksMonthly || 0);
+    if (packs > 0 && (packs < filters.minPacks || packs > filters.maxPacks)) return false;
+    return true;
+  });
+
+  shownDoctors = filtered;
+  const prodCounts = db.settings.products.slice(0, 4).map(p => {
+    const cnt = scoped.filter(d => (d.ourProducts || []).includes(p)).length;
+    return `<div class="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200"><div class="text-[11px] text-emerald-900 font-semibold truncate">${esc(p)}</div><div class="text-xl font-extrabold text-emerald-700">${cnt} <span class="text-xs font-normal">doctors</span></div></div>`;
+  }).join("");
+
+  const pOpts = db.settings.products.map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
+
+  return `<div class="space-y-5">
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-3">${prodCounts}</div>
+
+    <div class="card p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h3 class="font-extrabold text-sm">Advanced Multi-Dimensional Filters</h3>
+        <div class="flex flex-wrap gap-2 text-[11px]">
+          <span class="px-2 py-0.5 rounded bg-white border font-semibold">White = Missing</span>
+          <span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 font-semibold">Light Green = Our Brand</span>
+          <span class="px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-semibold">Tint = Competitor</span>
+          <span class="px-2 py-0.5 rounded bg-sky-100 text-sky-900 font-semibold">Sky = Same Disease</span>
+        </div>
+      </div>
+      <div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-2.5 text-xs">
+        <select onchange="filters.mrId=this.value;renderView()" class="border rounded-lg p-2"><option value="ALL">All MRs</option>${mrs.map(m=>`<option value="${m.id}" ${filters.mrId===m.id?'selected':''}>${esc(m.name)}</option>`).join("")}</select>
+        <select onchange="filters.city=this.value;renderView()" class="border rounded-lg p-2"><option value="ALL">All Cities</option>${cities.map(c=>`<option ${filters.city===c?'selected':''}>${esc(c)}</option>`).join("")}</select>
+        <select onchange="filters.product=this.value;renderView()" class="border rounded-lg p-2"><option value="ALL">All Products</option>${db.settings.products.map(p=>`<option ${filters.product===p?'selected':''}>${esc(p)}</option>`).join("")}</select>
+        <select onchange="filters.competitor=this.value;renderView()" class="border rounded-lg p-2"><option value="ALL">All Competitors</option>${comps.map(c=>`<option ${filters.competitor===c?'selected':''}>${esc(c)}</option>`).join("")}</select>
+        <select onchange="filters.potential=this.value;renderView()" class="border rounded-lg p-2"><option value="ALL">Any Potential</option><option value="MISSING">Missing (White)</option><option>High</option><option>Medium</option><option>Low</option></select>
+        <select onchange="filters.colorMode=this.value;renderView()" class="border rounded-lg p-2"><option value="ALL">All Color States</option><option value="GREEN">Light Green (Ours)</option><option value="COMP">Competitor Tint</option><option value="DISEASE">Same Disease</option><option value="WHITE">Missing (White)</option></select>
+      </div>
+      <div class="flex flex-wrap items-center gap-4 text-xs pt-1">
+        <label class="flex items-center gap-1.5 font-semibold">Cadence:
+          <select onchange="filters.cadence=this.value;renderView()" class="border rounded-lg px-2 py-1"><option value="MONTHLY" ${filters.cadence==='MONTHLY'?'selected':''}>Monthly</option><option value="DAILY" ${filters.cadence==='DAILY'?'selected':''}>Daily</option></select>
+        </label>
+        <label class="flex items-center gap-1.5">Min Packs: <input type="number" min="1" value="${filters.minPacks}" onchange="filters.minPacks=+this.value||1;renderView()" class="w-16 border rounded-lg px-2 py-1" /></label>
+        <label class="flex items-center gap-1.5">Max Packs: <input type="number" min="1" value="${filters.maxPacks}" onchange="filters.maxPacks=+this.value||100000;renderView()" class="w-16 border rounded-lg px-2 py-1" /></label>
+        <span class="ml-auto font-bold text-teal-800">Showing ${filtered.length} / ${scoped.length} doctors</span>
+      </div>
+    </div>
+
+    <div class="grid lg:grid-cols-3 gap-6">
+      <div class="card p-5 h-fit space-y-3">
+        <h3 class="font-extrabold text-sm">Doctor list in Excel</h3>
+        <button onclick="downloadDoctors('filtered')" class="w-full py-2 rounded-xl bg-teal-700 text-white font-bold text-xs">Download filtered list (${filtered.length})</button>
+        <button onclick="downloadDoctors('all')" class="w-full py-2 rounded-xl bg-teal-700 text-white font-bold text-xs">Download all doctors (${scoped.length})</button>
+        <button onclick="downloadDoctors('blank')" class="w-full py-2 rounded-xl bg-slate-100 font-bold text-xs">Download blank Excel</button>
+        <label class="block text-xs font-bold">Upload filled file <input type="file" accept=".xlsx,.xls,.csv" onchange="importExcel(event)" class="w-full border rounded-xl p-2" /></label>
+        ${currentUser.role === "MR" ? '<button onclick="openDoctor()" class="w-full py-2.5 rounded-xl bg-teal-700 text-white font-bold text-sm">+ Add doctor</button>' : ""}
+      </div>
+
+      <div class="lg:col-span-2 space-y-2.5">
+        ${filtered.length ? filtered.map(d => {
+          const cls = classifyDoctor(d);
+          const mr = db.users.find(u => u.id === d.mrId);
+          return `<div class="rounded-xl border p-4 ${cls.cssClass}" style="${cls.style||''}">
+            <div class="flex flex-wrap justify-between gap-2">
+              <div><b class="text-sm">${esc(d.name)}</b> <span class="text-xs text-slate-600">• ${esc(d.specialty||'Specialty TBD')} • ${esc(d.city||'')}</span></div>
+              <span class="badge bg-white/80 text-slate-900 border">${esc(cls.label)}</span>
+            </div>
+            <div class="text-xs text-slate-700 mt-1.5 flex flex-wrap gap-x-4 gap-y-1">
+              <span><b>MR:</b> ${esc(mr?.name||'')}</span>
+              <span><b>Potential:</b> ${esc(d.potential||'Ask MR')}</span>
+              <span><b>P1:</b> ${esc(d.p1||'-')}</span>
+              <span><b>Comp Packs:</b> ${d.compPacksDaily||0}/day • ${d.compPacksMonthly||0}/mo</span>
+            </div>
+            ${d.profile ? `<p class="text-xs text-slate-600 mt-1">${esc(d.profile)}</p>` : ""}
+            ${productSummary(d)}
+            <button onclick="openDoctor('${d.id}')" class="mt-2 px-4 py-1.5 rounded-lg bg-slate-800 text-white text-xs font-bold">Edit</button>
+          </div>`;
+        }).join("") : `<div class="card p-6 text-center text-sm text-slate-500">No doctors match the active filters.</div>`}
+      </div>
+    </div>
+  </div>`;
+}
+
+const COLS = ["MR","Doctor Name","City","Specialty","Hospital","Potential","Disease","Profile","Product","Priority","Prescriber Type","Our Monthly Packs","Total Monthly Packs","Competitor Brand","Company","Offer Price","Prescription %","Competitor Reason","Reason"];
+const INFO = [["MR","MR name. Managers must fill it"],["Doctor Name","Required"],["Potential","High, Medium or Low"],["Priority","1, 2, 3..."],["Prescriber Type","Core prescriber, Mix prescriber, Not prescribing our brand, Not prescribing generic"],["Prescription %","Number only, e.g. 40"],["More rows","For more products or competitors, add a row and repeat MR, Doctor Name, City and Product"]];
+let shownDoctors = [];
+function doctorRows(list) {
+  return list.flatMap(d => (d.products?.length ? d.products : [{}]).flatMap(l => (l.comps?.length ? l.comps : [{}]).map(c => [
+    db.users.find(u => u.id === d.mrId)?.name, d.name, d.city, d.specialty, d.hospital, d.potential, d.disease, d.profile,
+    l.product, l.priority, l.status, l.ourPacks, l.potential, c.brand, c.company, c.price, c.pct, c.reason, l.reason].map(v => v ?? ""))));
+}
+function downloadDoctors(mode) {
+  if (!window.XLSX) return alert("Excel tool did not load. Connect to the internet and reload the app.");
+  const ids = visibleMRs().map(m => m.id);
+  const list = mode === "blank" ? [] : mode === "filtered" ? shownDoctors : db.doctors.filter(d => ids.includes(d.mrId));
+  if (mode !== "blank" && !list.length) return alert("No doctors to download.");
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([COLS, ...doctorRows(list)]), "Doctors");
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Field","How to fill"], ...INFO, ["Products", db.settings.products.join("; ")]]), "How to fill");
+  XLSX.writeFile(wb, "doctors_" + mode + "_" + todayStr() + ".xlsx");
+}
+const num = v => Math.max(0, Number(v) || 0);
+const txt = v => String(v ?? "").trim();
+const fullProduct = p => db.settings.products.find(x => x.toLowerCase().startsWith(txt(p).toLowerCase())) || txt(p);
+const linePotential = l => num(l.potential) || num(l.ourPacks) + (l.comps || []).reduce((t, c) => t + num(c.packs), 0);
+// Keep the older summary fields (used by colours and filters) in step with the product lines
+function summarise(d) {
+  if (!d.products?.length) return;
+  const comps = d.products.flatMap(l => l.comps || []);
+  d.ourProducts = d.products.filter(l => l.ours).map(l => l.product);
+  d.compBrand = [...comps].sort((a, b) => num(b.pct) - num(a.pct) || num(b.packs) - num(a.packs))[0]?.brand || "";
+  d.compPacksMonthly = comps.reduce((t, c) => t + num(c.packs), 0);
+}
+function productSummary(d) {
+  return (d.products || []).map(l => `<div class="text-xs mt-1 p-2 rounded-lg bg-white/70 border">${l.priority ? l.priority + ". " : ""}<b>${esc(l.product)}</b>: ${esc(l.status || (l.ours ? "Prescribing our brand" : "Not prescribing our brand"))} • ours ${num(l.ourPacks)}/mo • potential ${linePotential(l)}/mo${(l.comps || []).map(c => " • " + esc(c.brand) + " " + (c.pct ? num(c.pct) + "%" : num(c.packs) + " packs")).join("")}${l.reason ? " • Reason: " + esc(l.reason) : ""}</div>`).join("");
+}
+
+// ADD / EDIT DOCTOR
+const BOX = "border rounded-lg p-2 w-full";
+const STATUSES = ["Core prescriber", "Mix prescriber", "Not prescribing our brand", "Not prescribing generic"];
+const inp = (cls, value, label, type = "text", extra = "") => `<input class="${cls} ${BOX}" type="${type}" min="0" value="${esc(value || "")}" placeholder="${label}" ${extra} />`;
+function compHtml(c = {}) {
+  return `<div class="comp border rounded-lg p-2 space-y-2 bg-white">
+    ${inp("cb", c.brand, "Competitor brand", "text", 'list="brandList"')}${inp("cc", c.company, "Company", "text", 'list="companyList"')}
+    <div class="grid grid-cols-2 gap-2">${inp("cpr", c.price, "Offer price")}${inp("cpc", c.pct, "% of prescriptions", "number", 'max="100" step="any"')}</div>
+    ${inp("cr", c.reason, "Reason for prescribing")}
+    <button type="button" onclick="this.parentElement.remove()" class="text-rose-700 font-bold">Remove competitor</button></div>`;
+}
+function lineHtml(name, l, count) {
+  const status = l ? l.status || (l.ours ? (l.comps?.length ? STATUSES[1] : STATUSES[0]) : STATUSES[2]) : "";
+  const pot = l ? linePotential(l) : 0;
+  const comps = (l?.comps || []).map(c => ({ ...c, pct: c.pct || (pot && c.packs ? Math.round(num(c.packs) * 100 / pot) : "") }));
+  return `<div class="pline border rounded-xl p-3 bg-slate-50" data-product="${esc(name)}">
+    <label class="flex gap-2 items-center font-bold"><input type="checkbox" class="tick" ${l ? "checked" : ""} onchange="showLine(this.closest('.pline'))" /> ${esc(name)}</label>
+    <div class="body space-y-2 mt-2">
+      <select class="pr ${BOX}"><option value="">Priority</option>${Array.from({ length: count }, (_, i) => `<option ${l?.priority == i + 1 ? "selected" : ""}>${i + 1}</option>`).join("")}</select>
+      <select class="st ${BOX}" onchange="showLine(this.closest('.pline'))"><option value="">Prescriber type</option>${STATUSES.map(v => `<option ${status === v ? "selected" : ""}>${v}</option>`).join("")}</select>
+      <div class="packs grid grid-cols-2 gap-2">${inp("lq", l?.ourPacks, "Our packs / month", "number")}${inp("lt", pot, "Total packs / month", "number")}</div>
+      <div class="comps space-y-2">${comps.map(compHtml).join("")}<button type="button" onclick="this.insertAdjacentHTML('beforebegin', compHtml())" class="w-full py-2 rounded-lg bg-amber-100 font-bold">+ Add competitor</button></div>
+      ${inp("lr", l?.reason, "Reason")}
+    </div></div>`;
+}
+function showLine(el) {
+  const st = el.querySelector(".st").value;
+  el.querySelector(".body").classList.toggle("hidden", !el.querySelector(".tick").checked);
+  el.querySelector(".packs").classList.toggle("hidden", st === STATUSES[3]);
+  el.querySelector(".comps").classList.toggle("hidden", !st || st === STATUSES[0] || st === STATUSES[3]);
+}
+function addOtherProduct() {
+  const name = txt(prompt("Product name"));
+  if (!name) return;
+  const box = document.getElementById("plines");
+  box.insertAdjacentHTML("beforeend", lineHtml(name, {}, box.children.length + 1));
+  showLine(box.lastElementChild);
+}
+const DOC_FIELDS = [["name","Doctor name"],["city","City"],["specialty","Specialty"],["hospital","Hospital / Clinic"],["disease","Disease treated"],["profile","Profile notes"]];
+function openDoctor(id) {
+  const d = db.doctors.find(x => x.id === id) || { city: currentUser.territory };
+  let lines = d.products;
+  if (!lines) lines = (d.ourProducts || []).map(p => ({ product: p, ours: true })).concat(d.compBrand ? [{ product: d.p1 || "", comps: [{ brand: d.compBrand, packs: d.compPacksMonthly }] }] : []);
+  const names = [...new Set([...db.settings.products, ...lines.map(l => l.product)].filter(Boolean))];
+  const saved = n => { const l = lines.find(x => x.product === n); return l && { ...l, priority: l.priority || (d.p1 === n && !lines.some(x => x.priority) ? 1 : "") }; };
+  const all = db.doctors.flatMap(x => (x.products || []).flatMap(l => l.comps || []));
+  const options = v => [...new Set(v.filter(Boolean))].map(x => `<option value="${esc(x)}"></option>`).join("");
+  document.getElementById("docModal")?.remove();
+  document.body.insertAdjacentHTML("beforeend", `<div id="docModal" class="fixed inset-0 modal-bg z-50 overflow-y-auto p-3"><form onsubmit="storeDoctor(event,'${d.id || ""}')" class="bg-white rounded-2xl max-w-xl mx-auto p-5 space-y-2 text-sm">
+    <h3 class="font-extrabold text-lg">${d.id ? "Edit doctor" : "Add doctor"}</h3>
+    <datalist id="brandList">${options([...db.competitors.map(c => c.brandName), ...all.map(c => c.brand)])}</datalist><datalist id="companyList">${options([...db.competitors.map(c => c.company), ...all.map(c => c.company)])}</datalist>
+    ${DOC_FIELDS.map(([k, label]) => `<input id="df_${k}" ${k === "name" ? "required" : ""} value="${esc(d[k] || "")}" placeholder="${label}" class="${BOX}" />`).join("")}
+    <select id="df_potential" class="${BOX}"><option value="">Potential not set</option>${["High","Medium","Low"].map(v => `<option ${d.potential === v ? "selected" : ""}>${v}</option>`).join("")}</select>
+    <h4 class="font-bold pt-2">Tick products</h4>
+    <div id="plines" class="space-y-2">${names.map(n => lineHtml(n, saved(n), names.length)).join("")}</div>
+    <button type="button" onclick="addOtherProduct()" class="w-full py-2 rounded-xl bg-emerald-100 text-emerald-900 font-bold">+ Other product</button>
+    <div class="flex gap-2"><button class="flex-1 py-2.5 rounded-xl bg-teal-700 text-white font-bold">Save</button><button type="button" onclick="document.getElementById('docModal').remove()" class="px-4 py-2.5 rounded-xl bg-slate-100 font-bold">Cancel</button></div>
+  </form></div>`);
+  document.querySelectorAll("#plines .pline").forEach(showLine);
+}
+function storeDoctor(e, id) {
+  e.preventDefault();
+  const lines = [];
+  for (const el of document.querySelectorAll("#plines .pline")) {
+    if (!el.querySelector(".tick").checked) continue;
+    const get = (c, box = el) => txt(box.querySelector("." + c).value);
+    const name = el.dataset.product, status = get("st"), none = status === STATUSES[3];
+    if (!status) return alert("Select prescriber type for " + name);
+    if (none && !get("lr")) return alert("Write the reason for " + name);
+    const potential = none ? 0 : num(get("lt"));
+    const comps = none || status === STATUSES[0] ? [] : [...el.querySelectorAll(".comp")].map(c => ({ brand: get("cb", c), company: get("cc", c), price: get("cpr", c), pct: num(get("cpc", c)), packs: Math.round(potential * num(get("cpc", c)) / 100), reason: get("cr", c) })).filter(c => c.brand);
+    if (comps.reduce((t, c) => t + c.pct, 0) > 100) return alert("Competitor % is over 100 for " + name);
+    const priority = num(get("pr")) || "";
+    if (priority && lines.some(l => l.priority === priority)) return alert("Priority " + priority + " is used twice");
+    lines.push({ product: name, status, priority, ours: status === STATUSES[0] || status === STATUSES[1], ourPacks: none || status === STATUSES[2] ? 0 : num(get("lq")), potential, comps, reason: get("lr") });
+  }
+  let d = db.doctors.find(x => x.id === id);
+  if (!d) { d = { id: uid("dr"), mrId: currentUser.id }; db.doctors.push(d); }
+  [...DOC_FIELDS.map(f => f[0]), "potential"].forEach(k => d[k] = txt(document.getElementById("df_" + k).value));
+  d.products = lines.sort((a, b) => (a.priority || 99) - (b.priority || 99));
+  d.p1 = lines.find(l => l.priority === 1)?.product || "";
+  if (!lines.length) { d.ourProducts = []; d.compBrand = ""; d.compPacksMonthly = 0; }
+  summarise(d);
+  document.getElementById("docModal").remove();
+  saveDB("Saved doctor"); renderView();
+}
+
+// EXCEL: one row per doctor per product
+function importRows(rows) {
+  let added = 0, updated = 0, skipped = 0; const seen = new Set();
+  const same = (a, b) => txt(a).toLowerCase() === txt(b).toLowerCase();
+  rows.forEach(r => {
+    const name = txt(r["Doctor Name"] || r.Name || r.Doctor); if (!name) return;
+    const owner = currentUser.role === "MR" ? currentUser : visibleMRs().find(m => same(m.name, r.MR));
+    if (!owner) return skipped++;
+    const city = txt(r.City) || owner.territory || "";
+    let d = db.doctors.find(x => x.mrId === owner.id && same(x.name, name) && same(x.city, city));
+    if (!d) { d = { id: uid("dr"), mrId: owner.id, name, city, ourProducts: [] }; db.doctors.push(d); added++; seen.add(d.id); }
+    else if (!seen.has(d.id)) { updated++; seen.add(d.id); }
+    // Blank cells never erase what is already saved
+    [["specialty","Specialty"],["hospital","Hospital"],["potential","Potential"],["disease","Disease"],["p1","P1"],["profile","Profile"]].forEach(([k, c]) => { if (txt(r[c])) d[k] = txt(r[c]); });
+    const product = fullProduct(r.Product || r.OurProduct); if (!txt(r.Product || r.OurProduct)) return;
+    d.products = d.products || (d.ourProducts || []).map(p => ({ product: p, ours: true, comps: [] }));
+    let l = d.products.find(x => x.product.toLowerCase() === product.toLowerCase());
+    if (!l) { l = { product, ours: !!r.OurProduct, comps: [] }; d.products.push(l); }
+    if (txt(r["Our Brand Prescribed"])) l.ours = /^y/i.test(txt(r["Our Brand Prescribed"]));
+    if (txt(r["Our Monthly Packs"])) l.ourPacks = num(r["Our Monthly Packs"]);
+    if (txt(r["Potential Monthly Packs"])) l.potential = num(r["Potential Monthly Packs"]);
+    const comps = [1, 2, 3].map(i => ({ brand: txt(r["Competitor " + i]), packs: num(r["Competitor " + i + " Packs"]) })).filter(c => c.brand);
+    if (comps.length) l.comps = comps;
+    if (txt(r["Total Monthly Packs"])) l.potential = num(r["Total Monthly Packs"]);
+    const status = STATUSES.find(v => same(v, r["Prescriber Type"]));
+    if (status) { l.status = status; l.ours = status === STATUSES[0] || status === STATUSES[1]; }
+    const brand = txt(r["Competitor Brand"]);
+    if (brand) {
+      l.comps = l.comps || [];
+      let c = l.comps.find(x => same(x.brand, brand));
+      if (!c) l.comps.push(c = { brand });
+      [["company","Company"],["price","Offer Price"],["reason","Competitor Reason"]].forEach(([k, h]) => { if (txt(r[h])) c[k] = txt(r[h]); });
+      const pct = num(txt(r["Prescription %"]).replace("%", ""));
+      if (pct) { c.pct = Math.min(pct, 100); c.packs = Math.round(num(l.potential) * c.pct / 100); }
+    }
+    if (status === STATUSES[0] || status === STATUSES[3]) l.comps = [];
+    const priority = num(r.Priority);
+    if (priority) { d.products.forEach(x => { if (x !== l && x.priority === priority) x.priority = ""; }); l.priority = priority; if (priority === 1) d.p1 = l.product; }
+    if (txt(r.Reason)) l.reason = txt(r.Reason);
+    summarise(d);
+  });
+  saveDB(`Imported doctors: ${added} new, ${updated} updated`); renderView();
+  return { added, updated, skipped };
+}
+function importExcel(e) {
+  const input = e.target, f = input.files[0]; if (!f) return;
+  const rd = new FileReader();
+  rd.onload = ev => {
+    try {
+      const wb = XLSX.read(new Uint8Array(ev.target.result), { type: "array" });
+      const out = importRows(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]));
+      alert(out.added + " new doctors, " + out.updated + " updated." + (out.skipped ? " " + out.skipped + " rows skipped: check MR name." : ""));
+    } catch (err) { alert("Upload failed: " + err.message); }
+    input.value = "";
+  };
+  rd.readAsArrayBuffer(f);
+}
+
+// COACHING (CACHED ONCE/DAY)
+function viewCoaching() {
+  const w = db.weeklyLearning;
+  if (audience() === "rm") return w?.week !== learnWeek() ? dailyCard() : DAYS.map((d, i) => `<div class="card p-5"><h3 class="font-extrabold text-sm">${d}</h3><div class="text-sm whitespace-pre-wrap">${esc(numbered(w.rm[i]))}</div></div>`).join("");
+  const sel = (id, list) => `<select id="${id}" class="border rounded-lg p-2 w-full">${list}</select>`;
+  const prods = db.settings.products.map(p => `<option>${esc(p)}</option>`).join("");
+  const mine = myNotes();
+  return dailyCard() + `<div class="card p-5 space-y-2 text-sm"><h3 class="font-extrabold">Doctor call script</h3>${sel("scP", prods)}${sel("scT", ["30 seconds", "60 seconds", "2 minutes", "3 minutes", "5 minutes"].map((t, i) => `<option ${i === 1 ? "selected" : ""}>${t}</option>`).join(""))}
+    <button onclick="makeScript()" class="px-4 py-2 rounded-xl bg-teal-700 text-white font-bold">Make script</button><div id="scOut" class="whitespace-pre-wrap"></div></div>
+  <div class="card p-5 space-y-2 text-sm"><h3 class="font-extrabold">My notes (private, saved on this device)</h3>
+    <textarea id="ntText" rows="3" class="border rounded-lg p-2 w-full" placeholder="Type or paste a note"></textarea>
+    ${sel("ntP", '<option value="">Product: AI decides</option>' + prods)}${sel("ntT", '<option value="">Topic: AI decides</option>' + TOPICS.map((t, i) => `<option value="${i}">${t[0]}</option>`).join(""))}
+    <button onclick="addNote()" class="px-4 py-2 rounded-xl bg-emerald-600 text-white font-bold">+ Add note</button>
+    <h4 class="font-bold pt-2">Show products</h4>
+    ${db.settings.products.map(p => `<details class="border rounded-lg p-2"><summary class="font-bold">${esc(p)}</summary>${TOPICS.map((t, i) => `<div class="mt-2"><b class="text-teal-900">${i + 1}. ${t[0]}</b><p class="text-xs text-slate-500">${t[1]}</p>${mine.filter(n => n.p === p && n.t === i).map(n => `<p class="p-2 mt-1 rounded bg-slate-50 border whitespace-pre-wrap">${esc(n.x)} <button onclick="delNote('${n.id}')" class="text-rose-700 font-bold">Remove</button></p>`).join("")}</div>`).join("")}</details>`).join("")}</div>`;
+}
+const SUBS = [
+  ["Epidemiology & disease burden","Anatomy & pathophysiology","Etiology & risk factors","Clinical presentation & diagnosis","Current standard of care & guidelines","Unmet medical needs"],
+  ["Generic (INN), brand name, class & therapeutic category","Active ingredient (API) & excipients","Strengths & dosage forms","Stability, storage & handling"],
+  ["Mechanism of action","Pharmacodynamics: dose-response, onset, peak, duration, therapeutic window","Pharmacokinetics: ADME, half-life, steady state"],
+  ["Approved indications, target population & common off-label use","Dosing, titration, administration & missed dose","Dose adjustment: renal, hepatic, pregnancy, lactation, pediatric, geriatric"],
+  ["Contraindications","Warnings, precautions & monitoring","Adverse reactions & serious adverse events","Drug, food & lab interactions","Overdose, toxicity & antidotes"],
+  ["Pivotal trials: design, patient numbers, endpoints & efficacy","Real-world evidence & Phase IV data"],
+  ["Direct competitors","Value proposition & differentiators","Regulatory status, registration, patent, pricing & reimbursement"],
+  ["Screening before treatment","Monitoring schedule","Lab tests","Report review: normal values and when to act"]
+];
+const TOPICS = ["Disease background & clinical landscape","Product identity & formulation","Pharmacology (PK & PD)","Clinical usage & prescribing","Safety & risk management","Clinical evidence & data","Competition & market access","Screening, monitoring, lab tests & report review"].map((t, i) => [t, SUBS[i].join("; ")]);
+const notesKey = () => "rb_notes_" + currentUser.id;
+const myNotes = () => { try { return JSON.parse(localStorage.getItem(notesKey())) || []; } catch { return []; } };
+function saveNote(p, t, x) {
+  localStorage.setItem(notesKey(), JSON.stringify([...myNotes(), { id: uid("nt"), p, t, x }]));
+}
+function delNote(id) { localStorage.setItem(notesKey(), JSON.stringify(myNotes().filter(n => n.id !== id))); renderView(); }
+async function addNote() {
+  const val = i => document.getElementById(i).value.trim();
+  const x = val("ntText");
+  let p = val("ntP"), t = val("ntT");
+  if (!x) return;
+  if (!p || t === "") {
+    try {
+      const out = await callGemini(`Classify this note. Products: ${JSON.stringify(db.settings.products)}. Topics by index: ${TOPICS.map((v, i) => i + " " + v.join(": ")).join("; ")}. Reply JSON only {"p":"exact product","t":0}. Note: ${x}`, 200);
+      const r = JSON.parse(out.slice(out.indexOf("{"), out.lastIndexOf("}") + 1));
+      p = p || r.p; if (t === "") t = r.t;
+    } catch {}
+  }
+  if (!db.settings.products.includes(p) || !TOPICS[t] || t === "") return alert("AI could not place this note. Select product and topic.");
+  saveNote(p, Number(t), x); renderView();
+  alert("Added to " + p + " > " + TOPICS[t][0]);
+}
+function noteLine(day, i) {
+  const l = db.weeklyLearning.mr[day][i];
+  saveNote(l.p, l.t, l.x); renderView();
+}
+const PER_DAY = 6;
+let filling = false;
+function deck(cycle) {
+  const list = db.settings.products.flatMap(p => SUBS.flatMap((subs, t) => subs.map(h => ({ p, t, h }))));
+  let seed = cycle * 7919 + 12345;
+  for (let i = list.length - 1; i > 0; i--) {
+    seed = (seed * 48271) % 2147483647;
+    const j = seed % (i + 1);
+    [list[i], list[j]] = [list[j], list[i]];
+  }
+  return list;
+}
+const dayNumber = () => Math.round((Date.parse(workWeek().week) - Date.parse("2026-01-05")) / 604800000) * 6 + workWeek().index;
+function linesFor(day) {
+  const total = db.settings.products.length * SUBS.flat().length;
+  return total ? Array.from({ length: PER_DAY }, (_, i) => { const n = day * PER_DAY + i; return deck(Math.floor(n / total))[n % total]; }) : [];
+}
+const todaySubs = () => linesFor(dayNumber());
+const answerFailed = {};
+const answerKey = () => "rb_mix_" + dayNumber() + "|" + db.settings.products.length;
+const savedAnswers = () => { try { return JSON.parse(localStorage.getItem(answerKey())); } catch { return null; } };
+async function fillAnswers() {
+  const key = answerKey(), subs = todaySubs();
+  if (filling || savedAnswers() || answerFailed[key]) return;
+  filling = true;
+  try {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${db.settings.geminiModel}:generateContent`, {
+      method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": db.settings.geminiKey?.trim() },
+      body: JSON.stringify({ tools: [{ google_search: {} }], generationConfig: { maxOutputTokens: 8000 }, contents: [{ parts: [{ text: `Search and write pharma rep training. Answer each numbered heading directly in simple English, 2 to 5 short lines, using prescribing information, guidelines and published trials, naming the reference. Never invent a figure; write "not found". Start each answer with a line containing only ### and there must be exactly ${subs.length} answers in this order:\n${subs.map((x, i) => (i + 1) + ". " + x.p + " - " + TOPICS[x.t][0] + " - " + x.h).join("\n")}` }] }] })
+    });
+    if (!r.ok) throw new Error();
+    const c = (await r.json()).candidates?.[0];
+    const parts = (c?.content?.parts || []).map(p => p.text || "").join("").split(/^###.*$/m).slice(1).map(x => x.trim());
+    if (parts.length !== subs.length || parts.some(x => !x)) throw new Error();
+    const links = (c?.groundingMetadata?.groundingChunks || []).map(g => g.web).filter(w => w?.uri?.startsWith("https://"));
+    localStorage.setItem(key, JSON.stringify({ parts, links }));
+  } catch { answerFailed[key] = true; }
+  filling = false;
+  if (currentUser && !formBusy()) renderView();
+}
+function noteLine(i) {
+  saveNote(todaySubs()[i].p, todaySubs()[i].t, todaySubs()[i].h + ": " + savedAnswers().parts[i]); renderView();
+}
+async function makeScript() {
+  const p = document.getElementById("scP").value, time = document.getElementById("scT").value, out = document.getElementById("scOut");
+  out.textContent = "Writing...";
+  try { out.textContent = await callGemini(`Write a ${time} doctor call script for a pharma rep on ${p}. Include a probing question, trust building, confident delivery, a listening cue, value addition, one update or change in therapy (local or international) naming its reference, and a closing commitment. Never invent studies, figures or references; if unsure, say so.`, 1500); }
+  catch (e) { out.textContent = e.message; }
+}
+
+// QUIZ (MAX 10)
+function sheetHtml(r) {
+  return r.sheet ? `<details><summary class="font-bold">Answer sheet</summary>${r.sheet.map((a, i) => `<div class="p-2 border-t"><b>${i + 1}. ${esc(a.q)}</b><br>Chosen: ${esc(a.chosen)} ${a.chosen === a.correct ? "✓" : "✗<br>Correct: " + esc(a.correct)}</div>`).join("")}</details>` : '<span class="text-slate-400">No answer sheet saved</span>';
+}
+function quizHistory(mrs) {
+  return `<div class="card p-5 space-y-3"><h3 class="font-extrabold text-base">Quiz history and progress</h3>${mrs.map(m => {
+    const list = db.weeklyQuiz.results.filter(r => r.mrId === m.id).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    if (!list.length) return `<div class="border rounded-xl p-3 text-sm"><b>${esc(m.name)}</b>: no quiz yet</div>`;
+    const avg = (list.reduce((t, r) => t + r.score, 0) / list.length).toFixed(1), diff = list.length > 1 ? list[list.length - 1].score - list[list.length - 2].score : 0;
+    return `<details class="border rounded-xl p-3 text-sm"><summary><b>${esc(m.name)}</b>: ${list.length} quiz(zes), average ${avg}/10, last change ${diff > 0 ? "+" : ""}${diff}</summary>${list.slice().reverse().map(r => `<div class="mt-2 text-xs"><b>${esc(r.weekKey)}</b> (${esc(r.date)}): ${r.score}/10<div class="h-2 bg-slate-100 rounded"><div class="h-2 bg-teal-600 rounded" style="width:${num(r.score) * 10}%"></div></div>${sheetHtml(r)}</div>`).join("")}</details>`;
+  }).join("")}</div>`;
+}
+function viewQuiz() {
+  const wk = weekKey(), mrs = visibleMRs();
+  const scores = db.weeklyQuiz.results.filter(r => mrs.some(m => m.id === r.mrId));
+  if (currentUser.role === "MR") {
+    const done = db.weeklyQuiz.results.find(r => r.mrId === currentUser.id && r.weekKey === wk);
+    return `<div class="card p-5 space-y-4">
+      <div class="flex justify-between items-center">
+        <h3 class="font-extrabold text-base">Monday Quiz (Max 10 Marks) • ${wk}</h3>
+        ${db.weeklyQuiz.weekKey !== wk ? `<button onclick="genQuiz()" class="px-3 py-1.5 rounded-lg bg-teal-700 text-white text-xs font-bold">Generate Quiz</button>` : ""}
+      </div>
+      ${done ? `<div class="p-4 rounded-xl bg-emerald-50 border border-emerald-200 font-bold text-emerald-900">Submitted: ${done.score} / 10</div>${sheetHtml(done)}` :
+        db.weeklyQuiz.questions.length ? `<form onsubmit="submitQuiz(event)" class="space-y-3">${db.weeklyQuiz.questions.map((q,i)=>`<div class="p-3 rounded-xl border bg-slate-50 text-xs"><p class="font-bold mb-1.5">${i+1}. ${esc(q.q)}</p>${q.options.map((o,oi)=>`<label class="flex gap-2 items-center py-0.5"><input type="radio" name="q${i}" value="${oi}" required />${esc(o)}</label>`).join("")}</div>`).join("")}<button class="px-5 py-2.5 rounded-xl bg-teal-700 text-white font-bold text-sm">Submit Quiz</button></form>` : `<p class="text-sm text-slate-500">Quiz not generated for ${wk} yet.</p>`}
+    </div>`;
+  }
+  return quizHistory(mrs);
+}
+async function genQuiz() {
+  const raw = (await callGemini(`Create 10 MCQs in JSON only (no fences): [{"q":"","options":["","","",""],"answerIdx":0}] for ${db.settings.products.join(", ")}.`, 1100)).replace(/```json|```/g,"").trim();
+  db.weeklyQuiz.weekKey = weekKey(); db.weeklyQuiz.questions = JSON.parse(raw).slice(0,10);
+  saveDB("Generated weekly quiz"); renderView();
+}
+function submitQuiz(e) {
+  e.preventDefault();
+  if (db.weeklyQuiz.results.some(r => r.mrId === currentUser.id && r.weekKey === db.weeklyQuiz.weekKey)) return alert("Already submitted this week.");
+  let score = 0;
+  db.weeklyQuiz.questions.forEach((q,i) => { const s = document.querySelector(`input[name="q${i}"]:checked`); if (s && +s.value === +q.answerIdx) score++; });
+  db.weeklyQuiz.results.push({ mrId: currentUser.id, mrName: currentUser.name, weekKey: db.weeklyQuiz.weekKey, score, total: 10, date: todayStr(), sheet: db.weeklyQuiz.questions.map((q, i) => ({ q: q.q, chosen: q.options[document.querySelector(`input[name="q${i}"]:checked`)?.value] || "", correct: q.options[q.answerIdx] })) });
+  saveDB(`Quiz score ${score}/10`); renderView();
+}
+
+// CALLS, COMPETITORS, ASSIGNMENTS, FEEDBACK, AUDIT, SETTINGS
+function callItem() {
+  return `<div class="citem border rounded-xl p-2 space-y-2"><select class="cp w-full border rounded-lg p-2">${db.settings.products.map(p => `<option>${esc(p)}</option>`).join("")}</select><input class="cm w-full border rounded-lg p-2" placeholder="Commitment for this product" />
+    <button type="button" onclick="if (document.querySelectorAll('.citem').length > 1) this.parentElement.remove()" class="text-rose-700 text-xs font-bold">Remove</button></div>`;
+}
+function toggleAway() {
+  const $ = id => document.getElementById(id), away = $("cStatus").value === "Not Available", notDone = away && $("cWhy").value === "Call not done";
+  $("cAway").classList.toggle("hidden", !away);
+  ["cItems", "cAdd", "cNotes"].forEach(i => $(i).classList.toggle("hidden", away));
+  $("cReason").classList.toggle("hidden", !notDone);
+  $("cReason").required = notDone;
+  $("cNotes").required = !away;
+}
+function viewCalls() {
+  const docs = db.doctors.filter(d => d.mrId === currentUser.id);
+  const calls = db.calls.filter(c => c.mrId === currentUser.id).slice(-20).reverse();
+  return `<div class="grid lg:grid-cols-2 gap-6">
+    <form onsubmit="logCall(event)" class="card p-5 space-y-3 text-sm">
+      <h3 class="font-extrabold text-base">Daily Call Logger</h3>
+      <select id="cDr" required class="w-full border rounded-xl p-2"><option value="">Select Doctor</option>${docs.map(d=>`<option value="${d.id}">${esc(d.name)}</option>`).join("")}</select>
+      <div id="cItems" class="space-y-2">${callItem()}</div>
+      <button type="button" id="cAdd" onclick="document.getElementById('cItems').insertAdjacentHTML('beforeend', callItem())" class="w-full py-2 rounded-xl bg-emerald-100 font-bold">+ Add product</button>
+      <select id="cStatus" onchange="toggleAway()" class="w-full border rounded-xl p-2"><option>Commitment Given</option><option>Question / Objection</option><option>Just Said Yes</option><option>No Time - 30s Pitch</option><option>Limited Time - 60s Pitch</option><option>Not Available</option></select>
+      <div id="cAway" class="hidden space-y-2"><select id="cWhy" onchange="toggleAway()" class="w-full border rounded-xl p-2"><option>Doctor on leave</option><option>Call not done</option></select><input id="cReason" placeholder="Reason" class="hidden w-full border rounded-xl p-2" /></div>
+      <textarea id="cNotes" rows="3" required placeholder="Discussion, objective, competitor mentioned..." class="w-full border rounded-xl p-2"></textarea>
+      <button class="w-full py-2.5 rounded-xl bg-teal-700 text-white font-bold">Save & Align Next Call</button>
+    </form>
+    <div class="card p-5 space-y-2.5 max-h-[520px] overflow-y-auto"><h3 class="font-extrabold text-base">Call History</h3>${calls.map(c=>`<div class="p-3 rounded-xl border bg-slate-50 text-xs"><b>${esc(c.doctorName)}</b> • ${esc(c.product)} <span class="float-right text-slate-400">${esc(c.date)}</span><div class="text-slate-600 mt-1">${esc(c.notes)}</div>${c.nextPlan?`<div class="mt-1.5 p-2 rounded bg-teal-50 text-teal-900"><b>Next Plan:</b> ${esc(c.nextPlan)}</div>`:""}</div>`).join("")||"<p class='text-sm text-slate-500'>No calls yet.</p>"}</div>
+  </div>`;
+}
+async function logCall(e) {
+  e.preventDefault();
+  const dr = db.doctors.find(d => d.id === document.getElementById("cDr").value);
+  const val = i => document.getElementById(i).value.trim();
+  const status = val("cStatus"), away = status === "Not Available";
+  const items = away ? [] : [...document.querySelectorAll(".citem")].map(el => ({ product: el.querySelector(".cp").value, commitment: el.querySelector(".cm").value.trim() }));
+  if (new Set(items.map(i => i.product)).size < items.length) return alert("The same product is added twice.");
+  const prod = items.map(i => i.product).join(", ");
+  const why = val("cWhy"), notes = away ? why + (why === "Call not done" ? ": " + val("cReason") : "") : [val("cNotes"), ...items.filter(i => i.commitment).map(i => "Commitment " + i.product + ": " + i.commitment)].join("\n");
+  let nextPlan = "";
+  try { nextPlan = await callGemini(`Dr ${dr?.name}, ${prod}, ${status}, notes: ${notes}. Manager strategy to follow: ${db.assignments.filter(a => a.doctorId === dr?.id).sort((x, y) => x.date.localeCompare(y.date)).pop()?.details || "none"}. Give post-call analysis and concise next-call objective + probing question + 30s/60s pitch if needed.`, 220); } catch {}
+  db.calls.push({ id: uid("call"), mrId: currentUser.id, doctorId: dr?.id, doctorName: dr?.name||"Doctor", date: todayStr(), product: prod, items, status, notes, nextPlan });
+  saveDB("Logged call"); renderView();
+}
+
+function viewCompetitors() {
+  const list = currentUser.role === "MR" ? db.competitors.filter(c=>c.mrId===currentUser.id) : db.competitors;
+  return `<div class="grid lg:grid-cols-3 gap-6">
+    <form onsubmit="addComp(event)" class="card p-5 space-y-2 text-xs h-fit"><h3 class="font-extrabold text-sm">Add Competitor</h3>
+      <select id="cpProd" class="w-full border rounded-lg p-2">${db.settings.products.map(p=>`<option>${esc(p)}</option>`).join("")}</select>
+      <input id="cpBrand" required placeholder="Brand Name" class="w-full border rounded-lg p-2" />
+      <input id="cpCo" placeholder="Company" class="w-full border rounded-lg p-2" />
+      <input id="cpPrice" placeholder="Price Strategy" class="w-full border rounded-lg p-2" />
+      <input id="cpPos" placeholder="Positive Aspects" class="w-full border rounded-lg p-2" />
+      <input id="cpNeg" placeholder="Negative Aspects" class="w-full border rounded-lg p-2" />
+      <input id="cpDist" placeholder="Distribution" class="w-full border rounded-lg p-2" />
+      <button class="w-full py-2 rounded-xl bg-indigo-700 text-white font-bold">Save</button>
+    </form>
+    <div class="lg:col-span-2 card p-5 space-y-2.5">${list.map(c=>`<div class="p-3 rounded-xl border bg-slate-50 text-xs"><b>${esc(c.brandName)}</b> (${esc(c.company||"-")}) <span class="badge bg-teal-100 text-teal-900 ml-1">${esc(c.ourProduct)}</span><p class="mt-1">Price: ${esc(c.price||"-")} | Dist: ${esc(c.distribution||"-")}</p><p class="text-emerald-700">+: ${esc(c.positive||"-")}</p><p class="text-rose-700">-: ${esc(c.negative||"-")}</p></div>`).join("")||"<p class='text-sm text-slate-500'>No competitors logged.</p>"}</div>
+  </div>`;
+}
+function addComp(e) { e.preventDefault(); db.competitors.push({ id: uid("cp"), mrId: currentUser.id, ourProduct: document.getElementById("cpProd").value, brandName: document.getElementById("cpBrand").value.trim(), company: document.getElementById("cpCo").value.trim(), price: document.getElementById("cpPrice").value.trim(), positive: document.getElementById("cpPos").value.trim(), negative: document.getElementById("cpNeg").value.trim(), distribution: document.getElementById("cpDist").value.trim() }); saveDB("Added competitor"); renderView(); }
+
+function viewAssignments() {
+  const items = db.assignments.filter(a => a.toId === currentUser.id && a.type === assignSub).reverse();
+  return `<div class="card p-5 space-y-4">
+    <div class="flex gap-2"><button onclick="assignSub='RM';renderView()" class="px-4 py-1.5 rounded-xl text-xs font-bold ${assignSub==='RM'?'tab-active':'bg-slate-100'}">RM Assignment</button><button onclick="assignSub='SELF';renderView()" class="px-4 py-1.5 rounded-xl text-xs font-bold ${assignSub==='SELF'?'tab-active':'bg-slate-100'}">Self Assignment</button></div>
+    ${assignSub==='SELF'?`<form onsubmit="addSelfTask(event)" class="flex gap-2"><input id="stTitle" required placeholder="Task..." class="flex-1 border rounded-xl p-2 text-sm" /><input id="stDate" type="date" value="${todayStr()}" class="border rounded-xl p-2 text-sm" /><button class="px-4 rounded-xl bg-teal-700 text-white text-sm font-bold">Add</button></form>`:""}
+    <div class="space-y-2">${items.map(t=>`<div class="p-3 rounded-xl border flex flex-wrap justify-between items-center gap-2 text-xs"><div><b class="${t.status==='DONE'?'line-through text-slate-400':''}">${esc(t.title)}</b> <span class="text-slate-400">(${esc(t.date)})</span><div class="text-slate-600">${esc(t.details||"")}</div></div><div class="flex gap-1.5"><button onclick="setTask('${t.id}','DONE')" class="px-2.5 py-1 rounded bg-emerald-600 text-white font-bold">&#10003;</button><button onclick="setTask('${t.id}','POSTPONED')" class="px-2.5 py-1 rounded bg-amber-500 text-white font-bold">Postpone</button><button onclick="setTask('${t.id}','DECLINED')" class="px-2.5 py-1 rounded bg-rose-600 text-white font-bold">Decline</button></div></div>`).join("")||"<p class='text-sm text-slate-500'>No tasks.</p>"}</div>
+  </div>`;
+}
+function addSelfTask(e) { e.preventDefault(); db.assignments.push({ id: uid("as"), type: "SELF", fromId: currentUser.id, toId: currentUser.id, date: document.getElementById("stDate").value, title: document.getElementById("stTitle").value.trim(), details: "", status: "PENDING" }); saveDB("Added self task"); renderView(); }
+function setTask(id, status) { const t = db.assignments.find(x=>x.id===id); if (t) { t.status = status; saveDB("Task " + status); renderView(); } }
+
+function downloadStrategy(blank) {
+  if (!window.XLSX) return alert("Excel tool did not load. Connect to the internet and reload the app.");
+  const ids = visibleMRs().map(m => m.id), since = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
+  const rows = (blank ? [] : db.doctors).filter(d => ids.includes(d.mrId)).map(d => ({
+    "Doctor ID": d.id, MR: db.users.find(u => u.id === d.mrId)?.name || "", Doctor: d.name, City: d.city || "",
+    Products: (d.products || []).map(l => `${l.product} (${l.status || ""}, ours ${num(l.ourPacks)}/${linePotential(l)})`).join("; "),
+    Competitors: (d.products || []).flatMap(l => (l.comps || []).map(c => `${c.brand} ${c.pct ? c.pct + "%" : ""} ${c.reason || ""}`)).join("; "),
+    "Last 7 days calls": db.calls.filter(c => c.doctorId === d.id && c.date >= since).map(c => `${c.date} ${c.product}: ${c.status}. ${c.notes}`).join(" | ").slice(0, 30000),
+    "Planned Date": "", Strategy: "" }));
+  if (!rows.length) visibleMRs().forEach(m => { for (let i = 0; i < 10; i++) rows.push({ "Doctor ID": "", MR: m.name, Doctor: "", City: "", "Planned Date": "", Strategy: "" }); });
+  if (!rows.length) return alert("No MR is under your account. Press Sync now and try again.");
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), "Strategy");
+  XLSX.writeFile(wb, (blank ? "blank_strategy_" : "doctor_strategy_") + todayStr() + ".xlsx");
+}
+function applyStrategy(rows) {
+  const ids = visibleMRs().map(m => m.id);
+  let done = 0, skipped = 0;
+  rows.forEach(r => {
+    const text = txt(r.Strategy);
+    if (!text) return;
+    const same = (x, y) => txt(x).toLowerCase() === txt(y).toLowerCase();
+    const mr = visibleMRs().find(m => same(m.name, r.MR)), raw = r["Planned Date"];
+    const found = db.doctors.filter(x => ids.includes(x.mrId) && (r["Doctor ID"] ? x.id === r["Doctor ID"] : same(x.name, r.Doctor) && (!mr || x.mrId === mr.id)));
+    const dmy = txt(raw).match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);
+    const date = typeof raw === "number" ? new Date(Math.round((raw - 25569) * 86400000)).toISOString().slice(0, 10) : dmy ? `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}` : txt(raw);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || isNaN(Date.parse(date)) || found.length > 1) return skipped++;
+    let d = found[0];
+    if (!d) {
+      if (!mr || !txt(r.Doctor) || r["Doctor ID"]) return skipped++;
+      d = { id: uid("dr"), mrId: mr.id, name: txt(r.Doctor), city: txt(r.City), products: [] };
+      db.doctors.push(d);
+    }
+    const id = "strat_" + d.id + "_" + date;
+    const task = { id, type: "RM", doctorId: d.id, fromId: currentUser.id, toId: d.mrId, date, title: "Strategy: " + d.name, details: text, status: "PENDING" };
+    const old = db.assignments.find(a => a.id === id);
+    if (old) Object.assign(old, task); else db.assignments.push(task);
+    done++;
+  });
+  saveDB("Uploaded strategy"); renderView();
+  alert(done + " strategies added" + (skipped ? ", " + skipped + " skipped (check date, MR name and doctor name)" : ""));
+}
+async function uploadStrategy(input) {
+  const wb = XLSX.read(await input.files[0].arrayBuffer());
+  applyStrategy(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]));
+}
+function viewRmAssign() {
+  const mrs = visibleMRs(), ids = mrs.map(m=>m.id);
+  const rows = db.assignments.filter(a=>ids.includes(a.toId)&&a.type==="RM").reverse();
+  return `<div class="card p-5 space-y-2 text-sm"><h3 class="font-extrabold text-base">Doctor conversion strategy</h3>
+    <p class="text-xs text-slate-500">Download, fill Planned Date (YYYY-MM-DD) and Strategy, then upload the same file.</p>
+    <button onclick="downloadStrategy()" class="px-4 py-2 rounded-xl bg-teal-700 text-white font-bold">Download with doctors</button>
+    <button onclick="downloadStrategy(true)" class="px-4 py-2 rounded-xl bg-slate-200 font-bold">Download blank Excel</button>
+    <label class="block font-bold">Upload filled file <input type="file" accept=".xlsx,.xls" onchange="uploadStrategy(this)" /></label></div>
+  <div class="grid lg:grid-cols-3 gap-6">
+    <form onsubmit="sendRmTask(event)" class="card p-5 space-y-2.5 text-xs h-fit"><h3 class="font-extrabold text-sm">Assign Task to MR</h3>
+      <select id="rmMr" class="w-full border rounded-lg p-2">${mrs.map(m=>`<option value="${m.id}">${esc(m.name)}</option>`).join("")}</select>
+      <input id="rmDate" type="date" value="${todayStr()}" class="w-full border rounded-lg p-2" />
+      <input id="rmTitle" required placeholder="Title" class="w-full border rounded-lg p-2" />
+      <textarea id="rmDet" rows="3" placeholder="Details" class="w-full border rounded-lg p-2"></textarea>
+      <button class="w-full py-2 rounded-xl bg-teal-700 text-white font-bold">Assign</button>
+    </form>
+    <div class="lg:col-span-2 card p-5"><h3 class="font-extrabold text-base mb-3">Monday Meeting Review Panel</h3>
+      <table class="w-full text-xs text-left"><thead class="bg-slate-100"><tr><th class="p-2">MR</th><th class="p-2">Date</th><th class="p-2">Task</th><th class="p-2">Status</th></tr></thead><tbody>
+      ${rows.map(a=>{const m=db.users.find(u=>u.id===a.toId);return`<tr class="border-t"><td class="p-2 font-semibold">${esc(m?.name||"")}</td><td class="p-2">${esc(a.date)}</td><td class="p-2"><b>${esc(a.title)}</b></td><td class="p-2 font-bold">${esc(a.status)}</td></tr>`;}).join("")||`<tr><td colspan="4" class="p-4 text-center text-slate-500">No assignments.</td></tr>`}
+      </tbody></table></div>
+  </div>`;
+}
+function sendRmTask(e) { e.preventDefault(); db.assignments.push({ id: uid("as"), type: "RM", fromId: currentUser.id, toId: document.getElementById("rmMr").value, date: document.getElementById("rmDate").value, title: document.getElementById("rmTitle").value.trim(), details: document.getElementById("rmDet").value.trim(), status: "PENDING" }); saveDB("Assigned RM task"); renderView(); }
+
+function viewFeedback() {
+  const isAdmin = currentUser.role === "ADMIN";
+  return `<div class="grid lg:grid-cols-3 gap-6">
+    <form onsubmit="submitFeedback(event)" class="card p-5 space-y-2.5 text-xs h-fit"><h3 class="font-extrabold text-sm">Feedback & Contact Admin</h3>
+      <select id="fbType" class="w-full border rounded-lg p-2"><option>Feedback</option><option>Feature Request</option><option>Contact / Support</option></select>
+      <textarea id="fbMsg" rows="4" required placeholder="Describe suggestion or issue..." class="w-full border rounded-lg p-2"></textarea>
+      <button class="w-full py-2 rounded-xl bg-teal-700 text-white font-bold">Submit</button>
+    </form>
+    <div class="lg:col-span-2 card p-5 space-y-2.5"><h3 class="font-extrabold text-base">${isAdmin?"Admin Review Queue":"My Submissions"}</h3>
+      ${(isAdmin?db.feedback:db.feedback.filter(f=>f.userId===currentUser.id)).map(f=>`<div class="p-3 rounded-xl border bg-slate-50 text-xs flex justify-between gap-2"><div><b>${esc(f.type)}</b> • <span class="text-slate-500">${esc(f.userName)} (${esc(f.date)})</span><p class="mt-1">${esc(f.message)}</p></div>${isAdmin?`<select onchange="setFbStatus('${f.id}',this.value)" class="border rounded px-2 py-1 h-fit"><option ${f.status==='New'?'selected':''}>New</option><option ${f.status==='Reviewed'?'selected':''}>Reviewed</option><option ${f.status==='Resolved'?'selected':''}>Resolved</option></select>`:`<span class="badge bg-slate-200 h-fit">${esc(f.status)}</span>`}</div>`).join("")||"<p class='text-sm text-slate-500'>No submissions yet.</p>"}
+    </div>
+  </div>`;
+}
+function submitFeedback(e) { e.preventDefault(); db.feedback.push({ id: uid("fb"), userId: currentUser.id, userName: currentUser.name, type: document.getElementById("fbType").value, message: document.getElementById("fbMsg").value.trim(), date: todayStr(), status: "New" }); saveDB("Submitted feedback"); renderView(); }
+function setFbStatus(id, status) { const f = db.feedback.find(x=>x.id===id); if (f) { f.status = status; saveDB("Feedback " + status); renderView(); } }
+
+function viewAudit() { return `<div class="card p-5 space-y-2"><h3 class="font-extrabold text-base">Admin Audit Log</h3>${db.auditLogs.map(l=>`<div class="text-xs py-1.5 border-b flex justify-between"><span><b>${esc(l.actor)}</b>: ${esc(l.action)}</span><span class="text-slate-400">${esc(l.at.slice(0,16).replace("T"," "))}</span></div>`).join("")}</div>`; }
+
+function viewSettings() {
+  return `<div class="max-w-2xl card p-6 space-y-4">
+    <h3 class="font-extrabold text-base">Gemini Free API & Google Sheet Backup</h3>
+    <input id="sKey" type="password" value="${esc(db.settings.geminiKey)}" placeholder="Gemini API Key" class="w-full border rounded-xl p-2.5 text-sm" />
+    <select id="sModel" class="w-full border rounded-xl p-2.5 text-sm"><option value="gemini-3.5-flash-lite" ${db.settings.geminiModel==='gemini-3.5-flash-lite'?'selected':''}>gemini-3.5-flash-lite</option><option value="gemini-3.8-flash" ${db.settings.geminiModel==='gemini-3.8-flash'?'selected':''}>gemini-3.8-flash</option></select>
+    <input id="sSheet" value="${esc(db.settings.sheetUrl)}" placeholder="Google Apps Script Web App URL" class="w-full border rounded-xl p-2.5 text-sm" />
+    <input id="sToken" type="password" value="${esc(db.settings.syncToken)}" placeholder="Sync password (same as SYNC_TOKEN)" class="w-full border rounded-xl p-2.5 text-sm" />
+    <textarea id="sProds" rows="6" class="w-full border rounded-xl p-2.5 text-sm">${esc(db.settings.products.join("\n"))}</textarea>
+    <button onclick="saveSettings()" class="px-5 py-2.5 rounded-xl bg-teal-700 text-white font-bold text-sm">Save Settings</button>
+  </div>`;
+}
+function saveSettings() { db.settings.geminiKey = document.getElementById("sKey").value.trim(); db.settings.geminiModel = document.getElementById("sModel").value; db.settings.sheetUrl = document.getElementById("sSheet").value.trim(); db.settings.syncToken = document.getElementById("sToken").value.trim(); db.settings.products = document.getElementById("sProds").value.split("\n").map(s=>s.trim()).filter(Boolean); saveDB("Updated settings"); alert("Saved!"); }
+
+function workWeek() {
+  const d = new Date(), day = d.getDay();
+  d.setDate(d.getDate() + (day === 0 ? 1 : 1 - day)); // Sunday prepares the coming week
+  const week = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, "0")).join("-");
+  return { week, index: day === 0 ? 0 : day - 1 };
+}
+const DAYS = ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+const audience = () => ["MR","ADMIN"].includes(currentUser.role) ? "mr" : "rm";
+let learningJob = null, learningTried = 0, learningError = "";
+const learnWeek = () => workWeek().week + "-v2";
+function ensureWeek() {
+  const week = learnWeek();
+  if (learningJob || db.weeklyLearning?.week === week || Date.now() - learningTried < 600000) return;
+  learningTried = Date.now();
+  learningJob = (async () => {
+    await syncToSheet();
+    if (db.weeklyLearning?.week === week) return;
+    const out = await callGemini(`Write a 6 day learning plan, Monday to Saturday, for a pharma team. Reply JSON only: {"mr":[6 days],"rm":[6 days]}. Each mr day is an array of {"t":topicIndex,"p":"exact product name","x":"one short line"}: one line for each product. Monday to Saturday cover topic index 0 to 5; Saturday also adds topic 6. Products: ${JSON.stringify(db.settings.products)}. Topics: ${TOPICS.map((v, i) => i + " " + v.join(": ")).join("; ")}. Every line must be true for that exact product. Include screening, monitoring and lab tests where relevant. Each rm day is an array of 5 short lines on coaching, probing and communication. Do not invent studies, figures or references.`, 12000);
+    const plan = JSON.parse(out.slice(out.indexOf("{"), out.lastIndexOf("}") + 1));
+    const ok = a => Array.isArray(a) && a.length === 6 && a.every(x => Array.isArray(x) && x.length);
+    if (Array.isArray(plan.mr)) plan.mr = plan.mr.map((day, i) => (day || []).filter(l => l.t === i || (i === 5 && l.t === 6)));
+    if (!ok(plan.mr) || !ok(plan.rm) || !plan.mr.flat().every(l => TOPICS[l.t] && l.p && l.x)) throw new Error("AI reply was incomplete");
+    if (db.weeklyLearning?.week !== week) {
+      db.weeklyLearning = { week, at: Date.now(), mr: plan.mr, rm: plan.rm };
+      saveDB("Prepared weekly learning");
+      await syncToSheet();
+    }
+    learningError = "";
+  })().catch(e => { learningError = e.message; }).finally(() => {
+    learningJob = null;
+    if (currentUser && !formBusy()) renderView();
+  });
+}
+setInterval(() => { if (currentUser) ensureWeek(); }, 60000);
+const numbered = lines => lines.map((l, i) => (i + 1) + ". " + String(l).replace(/^\s*\d+[.)]\s*/, "")).join("\n");
+function dailyCard() {
+  const { index } = workWeek(), w = db.weeklyLearning, mr = audience() === "mr";
+  const head = `<div><h3 class="font-extrabold text-base text-teal-900">Daily Learning: ${DAYS[index]}</h3><p class="text-[11px] text-slate-500">AI-written. Check medical facts before telling a doctor.</p></div>`;
+  if (!mr) return `<div class="card p-5 space-y-3">${head}<div class="text-sm whitespace-pre-wrap">${esc(w?.week === learnWeek() ? numbered(w.rm[index]) : "Preparing this week's lessons...")}</div></div>`;
+  setTimeout(fillAnswers, 0);
+  const a = savedAnswers(), wait = answerFailed[answerKey()] ? "Could not get this answer. Reload the app to try again." : "Searching for the answer...";
+  return `<div class="card p-5 space-y-3 text-sm">${head}
+    ${todaySubs().map((x, i) => `<div class="border-t py-2"><p class="text-[11px] font-bold text-teal-700">${esc(x.p)} • ${TOPICS[x.t][0]}</p><b class="text-teal-800">${x.h}</b> ${a ? `<button onclick="noteLine(${i})" class="px-2 rounded bg-emerald-100 font-bold" title="Add to notes">+</button>` : ""}<div class="whitespace-pre-wrap">${esc(a ? a.parts[i] : wait)}</div></div>`).join("")}
+    ${a ? `<p class="font-bold">${a.links.length ? "Sources" : "No sources returned. Check before use."}</p>${a.links.map(l => `<a class="block underline text-teal-700" target="_blank" rel="noopener" href="${esc(l.uri)}">${esc(l.title || "Source")}</a>`).join("")}` : ""}</div>`;
+}
+
+let planMode = "daily";
+const planText = {};
+const addDays = (d, n) => new Date(Date.parse(d) + n * 86400000).toISOString().slice(0, 10);
+function planItems(from, to) {
+  const ids = visibleMRs().map(m => m.id), seen = new Set();
+  const manual = db.weeklyPlans.filter(p => p.type === "call");
+  const strategy = db.assignments.filter(a => a.doctorId);
+  return [...manual, ...strategy.map(a => ({ mrId: a.toId, doctorId: a.doctorId, date: a.date }))]
+    .filter(p => ids.includes(p.mrId) && p.date >= from && p.date <= to && !seen.has(p.doctorId + p.date) && seen.add(p.doctorId + p.date))
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+const five = t => { const w = String(t).trim().split(/\s+/); return w.slice(0, 5).join(" ") + (w.length > 5 ? "…" : ""); };
+function planCard(p, short) {
+  const d = db.doctors.find(x => x.id === p.doctorId);
+  if (!d) return "";
+  const calls = db.calls.filter(c => c.doctorId === d.id), last = calls[calls.length - 1];
+  const done = calls.some(c => c.date === p.date);
+  const strat = db.assignments.find(a => a.doctorId === d.id && a.date === p.date);
+  const action = strat?.details || (last?.items || []).map(i => i.commitment).filter(Boolean).join("; ") || "Discuss " + (d.p1 || d.products?.[0]?.product || "priority product");
+  const key = d.id + p.date;
+  return `<div class="plan border rounded-xl p-3 text-xs space-y-1"><b>${esc(d.name)}</b> • ${esc(p.date)} ${done ? "• Done" : ""}<div>Action: ${esc(short ? five(action) : action.slice(0, 120))}</div>
+    <div class="text-slate-500">${short ? "History: " + esc(last ? five(last.status + " " + last.product) : "none") : "Last call: " + (last ? esc(last.date + " " + last.product + ": " + last.status) : "none")}</div>
+    <select class="len border rounded p-1">${["30 seconds", "60 seconds", "2 minutes", "3 minutes", "5 minutes"].map((t, i) => `<option ${i === 1 ? "selected" : ""}>${t}</option>`).join("")}</select>
+    <button onclick="planDetail(this,'${esc(d.id)}','${esc(p.date)}')" class="px-3 py-1 rounded bg-teal-700 text-white font-bold">Action in detail</button><div class="det whitespace-pre-wrap">${esc(planText[key] || "")}</div></div>`;
+}
+async function planDetail(btn, id, date) {
+  const box = btn.closest(".plan"), out = box.querySelector(".det"), d = db.doctors.find(x => x.id === id);
+  out.textContent = "Writing...";
+  try {
+    out.textContent = planText[id + date] = await callGemini(`Write pre-call discussion points lasting ${box.querySelector(".len").value} for a pharma rep visiting a doctor. Include probing, trust building, listening and value addition. Follow the manager strategy if given. Do not invent studies or figures. Manager strategy: ${db.assignments.find(a => a.doctorId === id && a.date === date)?.details || "none"}. Doctor: ${JSON.stringify({ specialty: d.specialty, potential: d.potential, products: d.products })}. Recent calls: ${JSON.stringify(db.calls.filter(c => c.doctorId === id).slice(-3).map(c => ({ date: c.date, product: c.product, status: c.status, notes: c.notes })))}.`, 1500);
+  } catch (e) { out.textContent = e.message; }
+}
+function todayPanel() {
+  const items = planItems(todayStr(), todayStr());
+  return `<details class="card p-4" ${localStorage.getItem("rb_plan_min") ? "" : "open"} ontoggle="this.open ? localStorage.removeItem('rb_plan_min') : localStorage.setItem('rb_plan_min', '1')"><summary class="font-extrabold text-base cursor-pointer">Today's plan (${items.length})</summary><div class="space-y-2 mt-2">${items.map(p => planCard(p, true)).join("") || '<p class="text-sm text-slate-500">No doctor planned.</p>'}</div></details>`;
+}
+function viewPlan() {
+  const t = todayStr(), monday = addDays(t, -((new Date(t).getUTCDay() + 6) % 7));
+  const items = planMode === "daily" ? planItems(t, t) : planMode === "weekly" ? planItems(monday, addDays(monday, 6)) : planItems("2000-01-01", addDays(t, -1)).reverse().slice(0, 50);
+  const docs = db.doctors.filter(d => visibleMRs().some(m => m.id === d.mrId));
+  return `<form onsubmit="addPlan(event)" class="card p-4 flex flex-wrap gap-2 text-sm"><select id="plDr" required class="border rounded-lg p-2"><option value="">Select doctor</option>${docs.map(d => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join("")}</select><input id="plDate" type="date" required value="${t}" class="border rounded-lg p-2" /><button class="px-4 py-2 rounded-xl bg-teal-700 text-white font-bold">Add to plan</button></form>
+  <div class="card p-4 space-y-2"><div class="flex gap-2">${["daily", "weekly", "history"].map(m => `<button onclick="planMode='${m}';renderView()" class="px-4 py-1.5 rounded-xl text-xs font-bold ${planMode === m ? "tab-active" : "bg-slate-100"}">${m[0].toUpperCase() + m.slice(1)}</button>`).join("")}</div>${items.map(p => planCard(p)).join("") || '<p class="text-sm text-slate-500">Nothing here yet.</p>'}</div>`;
+}
+function addPlan(e) {
+  e.preventDefault();
+  const d = db.doctors.find(x => x.id === document.getElementById("plDr").value), date = document.getElementById("plDate").value;
+  const id = "cp_" + d.id + "_" + date;
+  if (db.deleted) delete db.deleted[id];
+  if (!db.weeklyPlans.some(p => p.id === id)) db.weeklyPlans.push({ id, type: "call", mrId: d.mrId, doctorId: d.id, date, by: currentUser.id });
+  saveDB("Added call plan"); renderView();
+}
+function viewMrHome() {
+  const docs = db.doctors.filter(d=>d.mrId===currentUser.id), calls = db.calls.filter(c=>c.mrId===currentUser.id&&c.date===todayStr()), tasks = db.assignments.filter(a=>a.toId===currentUser.id&&a.status==="PENDING"), plan = db.weeklyPlans.filter(p=>p.mrId===currentUser.id&&p.type!=="call").slice(-1)[0];
+  return todayPanel() + dailyCard() + `<div class="grid grid-cols-2 md:grid-cols-4 gap-4"><div class="card p-4"><div class="text-xs text-slate-500">Doctors</div><div class="text-2xl font-extrabold">${docs.length}</div></div><div class="card p-4"><div class="text-xs text-slate-500">Calls Today</div><div class="text-2xl font-extrabold text-teal-700">${calls.length}</div></div><div class="card p-4"><div class="text-xs text-slate-500">Pending Tasks</div><div class="text-2xl font-extrabold text-amber-600">${tasks.length}</div></div><div class="card p-4"><div class="text-xs text-slate-500">Competitors</div><div class="text-2xl font-extrabold text-indigo-700">${db.competitors.filter(c=>c.mrId===currentUser.id).length}</div></div></div>
+  <div class="card p-5 space-y-3"><div class="flex justify-between items-center"><h3 class="font-extrabold text-base">Weekend Compiled Plan</h3></div><pre class="p-4 rounded-xl bg-slate-50 border text-xs whitespace-pre-wrap">${esc(plan?.summary || "Prepared automatically on Saturday.")}</pre></div>`;
+}
+let planBusy = false, planTried = 0;
+async function genPlan() {
+  const d = new Date();
+  if (currentUser?.role !== "MR" || ![6, 0].includes(d.getDay()) || planBusy || Date.now() - planTried < 600000) return;
+  d.setDate(d.getDate() - (d.getDay() === 0 ? 1 : 0));
+  const id = "wp_" + currentUser.id + "_" + d.toDateString().replace(/ /g, "");
+  if (db.weeklyPlans.some(p => p.id === id)) return;
+  planBusy = true; planTried = Date.now();
+  const docs = db.doctors.filter(d=>d.mrId===currentUser.id).slice(0,20), calls = db.calls.filter(c=>c.mrId===currentUser.id).slice(-25);
+  const summary = await callGemini(`Build concise next-week plan for ${currentUser.name}. Doctors: ${JSON.stringify(docs.map(d=>({n:d.name,p1:d.p1,pot:d.potential})))}. Calls: ${JSON.stringify(calls.map(c=>({dr:c.doctorName,st:c.status,n:c.notes})))}.`, 800);
+  db.weeklyPlans.push({ id, mrId: currentUser.id, weekStart: todayStr(), summary }); saveDB("Compiled weekly plan");
+  if (!formBusy()) renderView();
+  planBusy = false;
+}
+setInterval(() => genPlan().catch(() => { planBusy = false; }), 60000);
+
+function viewMgrHome() {
+  const mrs = visibleMRs(), ids = mrs.map(m=>m.id);
+  return todayPanel() + dailyCard() + `<div class="grid grid-cols-2 md:grid-cols-4 gap-4"><div class="card p-4"><div class="text-xs text-slate-500">MRs</div><div class="text-2xl font-extrabold">${mrs.length}</div></div><div class="card p-4"><div class="text-xs text-slate-500">Calls Today</div><div class="text-2xl font-extrabold text-teal-700">${db.calls.filter(c=>ids.includes(c.mrId)&&c.date===todayStr()).length}</div></div><div class="card p-4"><div class="text-xs text-slate-500">Doctors</div><div class="text-2xl font-extrabold">${db.doctors.filter(d=>ids.includes(d.mrId)).length}</div></div><div class="card p-4"><div class="text-xs text-slate-500">Pending Tasks</div><div class="text-2xl font-extrabold text-amber-600">${db.assignments.filter(a=>ids.includes(a.toId)&&a.status==="PENDING").length}</div></div></div>`;
+}
+
+function viewHistory() {
+  const ids = visibleMRs().map(m=>m.id);
+  return `<div class="card p-5 space-y-2.5"><h3 class="font-extrabold text-base">Team Call History</h3>${db.calls.filter(c=>ids.includes(c.mrId)).reverse().map(c=>{const m=db.users.find(u=>u.id===c.mrId);return`<div class="p-3 rounded-xl border bg-slate-50 text-xs"><b>${esc(m?.name||"")}</b> &rarr; <b>${esc(c.doctorName)}</b> (${esc(c.product)}) <span class="float-right text-slate-400">${esc(c.date)}</span><p class="mt-1">${esc(c.notes)}</p></div>`;}).join("")||"<p class='text-sm text-slate-500'>No history.</p>"}</div>`;
+}
+
+async function runQuickAi() {
+  const q = document.getElementById("quickAiIn").value.trim(); if (!q) return;
+  const out = document.getElementById("quickAiOut"); out.classList.remove("hidden"); out.textContent = "Thinking...";
+  try { out.textContent = await callGemini(`Pharma coach for ${db.settings.products.join(", ")}. Answer concisely:\n${q}`, 320); } catch (e) { out.textContent = e.message; }
+}
+
+// STAY LOGGED IN FOR THE DAY
+const SESSION = "rb_session";
+const sessionDay = () => new Date().toDateString();
+function readSession() { try { return JSON.parse(localStorage.getItem(SESSION) || "null"); } catch { return null; } }
+function restoreSession() {
+  const s = readSession();
+  const user = s && s.day === sessionDay() && db.users.find(u => u.id === s.id);
+  if (!user) return;
+  enterApp(user, s.tab);
+  syncToSheet();
+}
+setInterval(() => { const s = readSession(); if (currentUser && s && s.day !== sessionDay()) logout(); }, 60000);
+restoreSession();
+</script>
+</body>
+</html>
