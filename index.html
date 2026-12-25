@@ -48,6 +48,7 @@
         <div>
           <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">PIN Code</label>
           <input id="loginPin" type="password" required class="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 outline-none text-sm" />
+          <input id="loginSync" type="password" autocomplete="off" placeholder="Sync password (first time on this phone)" class="w-full mt-3 px-4 py-2.5 rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 outline-none text-sm" />
         </div>
         <button class="w-full py-3 rounded-xl bg-gradient-to-r from-teal-700 to-emerald-600 hover:opacity-95 text-white font-bold text-sm shadow-lg transition">Login</button>
       </form>
@@ -328,8 +329,9 @@ async function syncToSheet(notify = false) {
     const out = await res.json();
     if (out.status !== "synced" || !out.payload) throw new Error(out.status === "denied" ? "Wrong sync password" : "Update Code.gs and deploy a new version");
     const before = JSON.stringify(db);
+    const mine = db.settings.syncToken; // the password stays on this phone
     db = { ...freshDB(), ...mergeDB(out.payload, db) };
-    db.settings = { ...freshDB().settings, ...db.settings, sheetUrl: db.settings.sheetUrl || sheetUrl, syncToken: document.getElementById("sToken") ? db.settings.syncToken : syncToken };
+    db.settings = { ...freshDB().settings, ...db.settings, sheetUrl: db.settings.sheetUrl || sheetUrl, syncToken: mine };
     applyPreset(db);
     snap = takeSnap();
     localStorage.setItem("rb_hub_v2", JSON.stringify(db));
@@ -338,6 +340,7 @@ async function syncToSheet(notify = false) {
       if (!me) logout();
       else { currentUser = me; if (before !== JSON.stringify(db) && !formBusy()) renderView(); }
     }
+    lastSyncError = "";
     setPill("Synced " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), true);
   } catch (e) {
     lastSyncError = e.message;
@@ -358,10 +361,12 @@ document.getElementById("loginForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const u = document.getElementById("loginUser").value.trim().toLowerCase();
   const p = document.getElementById("loginPin").value.trim();
+  const sp = document.getElementById("loginSync").value.trim();
+  if (sp) { db.settings.syncToken = sp; localStorage.setItem("rb_hub_v2", JSON.stringify(db)); snap = takeSnap(); }
   await pullFromSheet(false);
   const found = db.users.find(x => x.username.toLowerCase() === u && x.pin === p);
   const err = document.getElementById("loginError");
-  if (!found) { err.textContent = "Invalid username or PIN."; err.classList.remove("hidden"); return; }
+  if (!found) { err.textContent = lastSyncError ? "Login failed. Sync error: " + lastSyncError : "Invalid username or PIN."; err.classList.remove("hidden"); return; }
   err.classList.add("hidden");
   logAudit("Logged in");
   localStorage.setItem("rb_session", JSON.stringify({ id: found.id, day: new Date().toDateString() }));
