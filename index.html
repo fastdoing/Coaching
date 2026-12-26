@@ -829,12 +829,15 @@ function importExcel(e) {
 }
 
 // COACHING (CACHED ONCE/DAY)
+let learnView = null;
 function viewCoaching() {
-  if (audience() === "rm") return dailyCard();
+  const who = currentUser.role === "MR" ? "mr" : learnView || audience();
+  const pick = currentUser.role === "MR" ? "" : `<div class="flex gap-2 mb-3">${[["rm", "Manager learning"], ["mr", "MR learning"]].map(([k, label]) => `<button onclick="learnView='${k}';renderView()" class="px-4 py-2 rounded-xl text-xs font-bold ${who === k ? "tab-active" : "bg-slate-100"}">${label}</button>`).join("")}</div>`;
+  if (audience() === "rm") return pick + dailyCard(who);
   const sel = (id, list) => `<select id="${id}" class="border rounded-lg p-2 w-full">${list}</select>`;
   const prods = db.settings.products.map(p => `<option>${esc(p)}</option>`).join("");
   const mine = myNotes();
-  return dailyCard() + `<div class="card p-5 space-y-2 text-sm"><h3 class="font-extrabold">Doctor call script</h3>${sel("scP", prods)}${sel("scT", ["30 seconds", "60 seconds", "2 minutes", "3 minutes", "5 minutes"].map((t, i) => `<option ${i === 1 ? "selected" : ""}>${t}</option>`).join(""))}
+  return pick + dailyCard(who) + `<div class="card p-5 space-y-2 text-sm"><h3 class="font-extrabold">Doctor call script</h3>${sel("scP", prods)}${sel("scT", ["30 seconds", "60 seconds", "2 minutes", "3 minutes", "5 minutes"].map((t, i) => `<option ${i === 1 ? "selected" : ""}>${t}</option>`).join(""))}
     <button onclick="makeScript()" class="px-4 py-2 rounded-xl bg-teal-700 text-white font-bold">Make script</button><div id="scOut" class="whitespace-pre-wrap"></div></div>
   <div class="card p-5 space-y-2 text-sm"><h3 class="font-extrabold">My notes (private, saved on this device)</h3>
     <textarea id="ntText" rows="3" class="border rounded-lg p-2 w-full" placeholder="Type or paste a note"></textarea>
@@ -898,29 +901,36 @@ function linesFor(day) {
   return total ? Array.from({ length: PER_DAY }, (_, i) => { const n = day * PER_DAY + i; return deck(Math.floor(n / total))[n % total]; }) : [];
 }
 const RM_SUBS = ["Coaching an MR during a joint field visit","Teaching MRs to ask probing questions","Communication and active listening","Handling price objections","Gaining and following up commitment","Call opening and closing","Pre-call planning and post-call review","Using clinical guidelines and trial data honestly","Setting targets and reviewing monthly packs","Giving feedback and motivating an MR"];
-const todaySubs = () => audience() === "mr" ? linesFor(dayNumber()) : Array.from({ length: 5 }, (_, i) => ({ h: RM_SUBS[(dayNumber() * 5 + i + 1000000) % RM_SUBS.length] }));
-const answerFailed = {};
-const answerKey = () => "rb_ans_" + audience() + dayNumber() + "|" + db.settings.products.length;
-const savedAnswers = () => { try { return JSON.parse(localStorage.getItem(answerKey())); } catch { return null; } };
-async function fillAnswers() {
-  const key = answerKey(), subs = todaySubs();
-  if (filling || savedAnswers() || answerFailed[key]) return;
+const todaySubs = (who = audience()) => who === "mr" ? linesFor(dayNumber()) : Array.from({ length: 5 }, (_, i) => ({ h: RM_SUBS[(dayNumber() * 5 + i + 1000000) % RM_SUBS.length] }));
+const answerKey = (who = audience()) => "learn_" + who + db.settings.products.length + "_" + todayStr();
+const savedAnswers = (who = audience()) => db.guides?.[answerKey(who)] || null;
+// A failure is remembered for the day, so a refresh does not ask AI again
+const failKey = who => "rb_fail_" + answerKey(who);
+const failReason = who => localStorage.getItem(failKey(who));
+function retryLearning(who) { localStorage.removeItem(failKey(who)); renderView(); }
+async function fillAnswers(who = audience()) {
+  const key = answerKey(who), subs = todaySubs(who);
+  if (filling || savedAnswers(who) || failReason(who)) return;
   filling = true;
   try {
-    const rm = audience() === "rm";
-    const r = await searchFetch(db.settings.geminiModel, { tools: [{ google_search: {} }], generationConfig: { maxOutputTokens: 9000 }, contents: [{ parts: [{ text: `Search and write ${rm ? "training for a pharma regional manager" : "pharma medical rep training"}. Give the actual answer to each numbered heading in simple English, not instructions on what to study. For each: 3 to 5 short lines of answer, then a line "Recommendation:", then a line "Reference:" naming the ${rm ? "guideline, book or recognised selling or coaching model" : "guideline (organisation and year), trial name or prescribing information"}. Never invent a figure, trial or reference; write "not found". ${rm ? "The products are " + db.settings.products.join(", ") + "." : ""} Start each answer with a line containing only ### and give exactly ${subs.length} answers in this order:\n${subs.map((x, i) => (i + 1) + ". " + (rm ? x.h : x.p + " - " + TOPICS[x.t][0] + " - " + x.h)).join("\n")}` }] }] });
+    await syncToSheet(); // use the answers another phone already got today
+    if (savedAnswers(who)) { filling = false; if (currentUser && !formBusy()) renderView(); return; }
+    const rm = who === "rm";
+    const r = await searchFetch(db.settings.geminiModel, { tools: [{ google_search: {} }], generationConfig: { maxOutputTokens: 9000 }, contents: [{ parts: [{ text: `Search and write ${rm ? "training for a pharma regional manager" : "pharma medical rep training"}. Give the actual answer to each numbered heading in simple English, not instructions on what to study. For each: at most 2 short lines of answer, then a line "Recommendation:", then a line "Reference:" naming the ${rm ? "guideline, book or recognised selling or coaching model" : "guideline (organisation and year), trial name or prescribing information"}. Never invent a figure, trial or reference; write "not found". ${rm ? "The products are " + db.settings.products.join(", ") + "." : ""} Start each answer with a line containing only ### and give exactly ${subs.length} answers in this order:\n${subs.map((x, i) => (i + 1) + ". " + (rm ? x.h : x.p + " - " + TOPICS[x.t][0] + " - " + x.h)).join("\n")}` }] }] });
     if (!r.ok) throw new Error(await aiReason(r));
     const c = (await r.json()).candidates?.[0];
     const parts = (c?.content?.parts || []).map(p => p.text || "").join("").split(/^\W*###.*$/m).slice(1).map(x => x.trim()).filter(Boolean);
     if (parts.length < subs.length) throw new Error("The AI reply was incomplete (" + parts.length + " of " + subs.length + " answers)");
     const links = (c?.groundingMetadata?.groundingChunks || []).map(g => g.web).filter(w => w?.uri?.startsWith("https://"));
-    localStorage.setItem(key, JSON.stringify({ parts, links }));
-  } catch (e) { answerFailed[key] = e.message || "Unknown error"; }
+    (db.guides = db.guides || {})[key] = { parts: parts.slice(0, subs.length), links, at: Date.now() };
+    saveDB("Prepared daily learning");
+  } catch (e) { localStorage.setItem(failKey(who), e.message || "Unknown error"); }
   filling = false;
   if (currentUser && !formBusy()) renderView();
 }
 function noteLine(i) {
-  saveNote(todaySubs()[i].p, todaySubs()[i].t, todaySubs()[i].h + ": " + savedAnswers().parts[i]); renderView();
+  const x = todaySubs("mr")[i];
+  saveNote(x.p, x.t, x.h + ": " + savedAnswers("mr").parts[i]); renderView();
 }
 async function makeScript() {
   const p = document.getElementById("scP").value, time = document.getElementById("scT").value, out = document.getElementById("scOut");
@@ -1020,8 +1030,7 @@ async function logCall(e) {
   if (new Set(items.map(i => i.product)).size < items.length) return alert("The same product is added twice.");
   const prod = items.map(i => i.product).join(", ");
   const why = val("cWhy"), notes = away ? why + (why === "Call not done" ? ": " + val("cReason") : "") : [val("cNotes"), ...items.filter(i => i.commitment).map(i => "Commitment " + i.product + ": " + i.commitment)].join("\n");
-  let nextPlan = "";
-  try { nextPlan = await callGemini(`Dr ${dr?.name}, ${prod}, ${status}, notes: ${notes}. Manager strategy to follow: ${db.assignments.filter(a => a.doctorId === dr?.id).sort((x, y) => x.date.localeCompare(y.date)).pop()?.details || "none"}. Give post-call analysis and concise next-call objective + probing question + 30s/60s pitch if needed.`, 220); } catch {}
+  const nextPlan = ""; // saving a call uses no AI
   db.calls.push({ id: uid("call"), mrId: currentUser.id, doctorId: dr?.id, doctorName: dr?.name||"Doctor", date: todayStr(), product: prod, items, status, notes, nextPlan });
   saveDB("Logged call"); renderView();
 }
@@ -1166,13 +1175,14 @@ const DAYS = ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
 const audience = () => ["MR","ADMIN"].includes(currentUser.role) ? "mr" : "rm";
 function ensureWeek() {} // daily answers replace the old weekly instruction lines
 const numbered = lines => lines.map((l, i) => (i + 1) + ". " + String(l).replace(/^\s*\d+[.)]\s*/, "")).join("\n");
-function dailyCard() {
-  const { index } = workWeek(), mr = audience() === "mr";
+function dailyCard(who = audience()) {
+  const { index } = workWeek(), mr = who === "mr";
   const head = `<div><h3 class="font-extrabold text-base text-teal-900">Daily Learning: ${DAYS[index]}</h3><p class="text-[11px] text-slate-500">AI-written. Check medical facts and references before telling a doctor.</p></div>`;
-  setTimeout(fillAnswers, 0);
-  const a = savedAnswers(), wait = answerFailed[answerKey()] ? "Could not get this answer. Reason: " + answerFailed[answerKey()] + " (Reload to try again.)" : "Searching for the answer...";
+  setTimeout(() => fillAnswers(who), 0);
+  const a = savedAnswers(who), failed = !a && failReason(who), wait = failed ? "Could not get this answer. Reason: " + failed : "Searching for the answer...";
   return `<div class="card p-5 space-y-3 text-sm">${head}
-    ${todaySubs().map((x, i) => `<div class="border-t py-2">${mr ? `<p class="text-[11px] font-bold text-teal-700">${esc(x.p)} • ${TOPICS[x.t][0]}</p>` : ""}<b class="text-teal-800">${x.h}</b> ${a && mr ? `<button onclick="noteLine(${i})" class="px-2 rounded bg-emerald-100 font-bold" title="Add to notes">+</button>` : ""}<div class="whitespace-pre-wrap">${esc(a ? a.parts[i] : wait)}</div></div>`).join("")}
+    ${failed ? `<button onclick="retryLearning('${who}')" class="px-4 py-2 rounded-xl bg-teal-700 text-white font-bold">Try again</button>` : ""}
+    ${todaySubs(who).map((x, i) => `<div class="border-t py-2">${mr ? `<p class="text-[11px] font-bold text-teal-700">${esc(x.p)} • ${TOPICS[x.t][0]}</p>` : ""}<b class="text-teal-800">${x.h}</b> ${a && mr ? `<button onclick="noteLine(${i})" class="px-2 rounded bg-emerald-100 font-bold" title="Add to notes">+</button>` : ""}<div class="whitespace-pre-wrap">${esc(a ? a.parts[i] : wait)}</div></div>`).join("")}
     ${a ? `<p class="font-bold">${a.links.length ? "Sources" : "No sources returned. Check before use."}</p>${a.links.map(l => `<a class="block underline text-teal-700" target="_blank" rel="noopener" href="${esc(l.uri)}">${esc(l.title || "Source")}</a>`).join("")}` : ""}</div>`;
 }
 
@@ -1195,14 +1205,15 @@ function planCard(p, short) {
   const done = calls.some(c => c.date === p.date);
   const strat = db.assignments.find(a => a.doctorId === d.id && a.date === p.date);
   const action = strat?.details || (last?.items || []).map(i => i.commitment).filter(Boolean).join("; ") || "Discuss " + (d.p1 || d.products?.[0]?.product || "priority product");
-  const key = d.id + p.date, ready = db.guides?.[key]?.text;
+  const key = d.id + p.date, today = p.date === todayStr(), ready = today && db.guides?.[key]?.text;
   return `<div class="plan border rounded-xl p-3 text-xs space-y-1"><b>${esc(d.name)}</b> • ${esc(p.date)} ${done ? "• Done" : ""}<div>Action: ${esc(short ? five(action) : action.slice(0, 120))}</div>
     <div class="text-slate-500">${short ? "History: " + esc(last ? five(last.status + " " + last.product) : "none") : "Last call: " + (last ? esc(last.date + " " + last.product + ": " + last.status) : "none")}</div>
-    ${ready ? "" : `<select class="len border rounded p-1">${["30 seconds", "60 seconds", "2 minutes", "3 minutes", "5 minutes"].map((t, i) => `<option ${i === 1 ? "selected" : ""}>${t}</option>`).join("")}</select>`}
-    <button onclick="planDetail(this,'${esc(d.id)}','${esc(p.date)}')" class="px-3 py-1 rounded bg-teal-700 text-white font-bold">${ready ? "Show call guide" : "Call guide"}</button><div class="det whitespace-pre-wrap"></div></div>`;
+    ${today ? `${ready ? "" : `<select class="len border rounded p-1">${["30 seconds", "60 seconds", "2 minutes", "3 minutes", "5 minutes"].map((t, i) => `<option ${i === 1 ? "selected" : ""}>${t}</option>`).join("")}</select>`}
+    <button onclick="planDetail(this,'${esc(d.id)}','${esc(p.date)}')" class="px-3 py-1 rounded bg-teal-700 text-white font-bold">${ready ? "Show call guide" : "Call guide"}</button><div class="det whitespace-pre-wrap"></div>` : ""}</div>`;
 }
 async function planDetail(btn, id, date) {
   const box = btn.closest(".plan"), out = box.querySelector(".det"), d = db.doctors.find(x => x.id === id);
+  if (date !== todayStr()) return;
   const key = id + date, saved = () => db.guides?.[key]?.text;
   if (saved()) { out.textContent = out.textContent ? "" : saved(); return; } // show or hide, no new AI request
   if (btn.disabled) return;
@@ -1211,7 +1222,7 @@ async function planDetail(btn, id, date) {
   try {
     await syncToSheet(); // another phone or the night run may have made it already
     if (saved()) { btn.disabled = false; renderView(); return; }
-    const r = await searchFetch(db.settings.geminiModel, { tools: [{ google_search: {} }], generationConfig: { maxOutputTokens: 6000 }, contents: [{ parts: [{ text: `Guide a pharma rep through a ${box.querySelector(".len").value} doctor call. Plain text, no markdown. Use these headings in order: 1 PRE-CALL, 2 OPENING, 3 PROBING, 4 COMMUNICATION AND LISTENING, 5 KEY MESSAGE AND EVIDENCE, 6 OBJECTION HANDLING, 7 GAINING COMMITMENT, 8 CLOSING, 9 POST-CALL. Under each give 1 to 3 short lines with the exact words to say or the action to take. Under 5 name the guideline or trial. Never invent studies, figures or references. Follow the manager strategy if given. Manager strategy: ${db.assignments.find(a => a.doctorId === id && a.date === date)?.details || "none"}. Doctor: ${JSON.stringify({ specialty: d.specialty, potential: d.potential, products: d.products, priority: d.p1 })}. Recent calls: ${JSON.stringify(db.calls.filter(c => c.doctorId === id).slice(-3).map(c => ({ date: c.date, product: c.product, status: c.status, notes: c.notes })))}.` }] }] });
+    const r = await searchFetch(db.settings.geminiModel, { tools: [{ google_search: {} }], generationConfig: { maxOutputTokens: 6000 }, contents: [{ parts: [{ text: `Guide a pharma rep through a ${box.querySelector(".len").value} doctor call. Plain text, no markdown. Use these headings in order: 1 PRE-CALL, 2 OPENING, 3 PROBING, 4 COMMUNICATION AND LISTENING, 5 KEY MESSAGE AND EVIDENCE, 6 OBJECTION HANDLING, 7 GAINING COMMITMENT, 8 CLOSING, 9 POST-CALL. Under each give only 1 short line with the exact words to say or the action to take. Under 5 name the guideline or trial. Never invent studies, figures or references. Follow the manager strategy if given. Manager strategy: ${db.assignments.find(a => a.doctorId === id && a.date === date)?.details || "none"}. Doctor: ${JSON.stringify({ specialty: d.specialty, potential: d.potential, products: d.products, priority: d.p1 })}. Recent calls: ${JSON.stringify(db.calls.filter(c => c.doctorId === id).slice(-3).map(c => ({ date: c.date, product: c.product, status: c.status, notes: c.notes })))}.` }] }] });
     if (!r.ok) throw new Error("Gemini error: " + (await r.text()).slice(0, 160));
     const c = (await r.json()).candidates?.[0];
     const text = (c?.content?.parts || []).map(p => p.text || "").join("").trim();
