@@ -30,6 +30,18 @@
       #appShell button { min-height: 40px; }
     }
     summary > p { display: inline; }
+    .hero { border-radius: 1.25rem; padding: 16px 18px; color: #fff; background: linear-gradient(135deg, #0f766e, #0e7490 55%, #4f46e5); box-shadow: 0 10px 24px rgba(15, 118, 110, .25); margin-bottom: 12px; }
+    .card.tile { border: 0; color: #0f172a; box-shadow: 0 4px 12px rgba(15, 23, 42, .07); }
+    .card.tile0 { background: linear-gradient(160deg, #d1fae5, #a7f3d0); }
+    .card.tile1 { background: linear-gradient(160deg, #e0f2fe, #bae6fd); }
+    .card.tile2 { background: linear-gradient(160deg, #fef3c7, #fde68a); }
+    .card.tile3 { background: linear-gradient(160deg, #ede9fe, #ddd6fe); }
+    .tint { margin: 12px 0; }
+    .tint > .card { border: 1px solid transparent; }
+    .plan-tint > .card { background: linear-gradient(180deg, #ecfdf5, #f0fdfa); border-color: #99f6e4; }
+    .plan-tint .plan { background: #fff; border-left: 5px solid #14b8a6; box-shadow: 0 2px 8px rgba(15, 23, 42, .06); }
+    .learn-tint > .card { background: linear-gradient(180deg, #eef2ff, #f5f3ff); border-color: #c7d2fe; }
+    .card.week-tint { background: linear-gradient(180deg, #fff7ed, #fffbeb); border: 1px solid #fed7aa; }
   </style>
 </head>
 <body class="min-h-screen">
@@ -1108,17 +1120,47 @@ const closeCall = () => document.getElementById("callModal")?.remove();
 const doctorProducts = d => [...new Set([...(d.products || []).map(l => l.product), ...(d.ourProducts || []), d.p1].filter(Boolean))];
 const lastCall = id => db.calls.filter(c => c.doctorId === id && c.items?.length).at(-1);
 
-function openCall(id) {
-  const d = db.doctors.find(x => x.id === id);
-  if (!d || d.mrId !== currentUser.id) return;
-  qc = { id, status: "Commitment Given", items: {}, all: !doctorProducts(d).length, why: "Doctor on leave", reason: "", notes: "" };
-  closeCall();
-  document.body.insertAdjacentHTML("beforeend", `<div id="callModal" class="fixed inset-0 modal-bg z-50 overflow-y-auto p-3"><div id="callBox" class="bg-white rounded-2xl max-w-md mx-auto p-4 space-y-3 text-sm"></div></div>`);
+const callDoctor = () => db.doctors.find(x => x.id === qc.id) || { name: qc.name };
+function editCall(callId) {
+  const c = db.calls.find(x => x.id === callId);
+  if (!c || c.mrId !== currentUser.id) return;
+  const away = c.status === "Not Available", notDone = String(c.notes).startsWith("Call not done");
+  openCall(c.doctorId, c);
+  Object.assign(qc, { edit: c.id, status: c.status, all: true,
+    items: Object.fromEntries((c.items || String(c.product || "").split(", ").filter(Boolean).map(product => ({ product }))).map(i => [i.product, i.commitment || ""])),
+    why: notDone ? "Call not done" : "Doctor on leave", reason: notDone ? String(c.notes).replace(/^Call not done:?\s*/, "") : "",
+    notes: away ? "" : String(c.notes || "").split("\n").filter(line => !(c.items || []).some(i => line === "Commitment " + i.product + ": " + i.commitment)).join("\n") });
   drawCall();
+}
+function removeCall(callId) {
+  const c = db.calls.find(x => x.id === callId);
+  if (!c || c.mrId !== currentUser.id || !confirm("Remove the call for " + c.doctorName + " on " + c.date + "?")) return;
+  db.calls = db.calls.filter(x => x.id !== callId);
+  saveDB("Removed call"); renderView();
+  if (qc?.edit === callId) closeCall(); else drawPast();
+}
+function openCall(id, old) {
+  const d = db.doctors.find(x => x.id === id);
+  if (!old && (!d || d.mrId !== currentUser.id)) return;
+  qc = { name: old?.doctorName, id, status: "Commitment Given", items: {}, all: !d || !doctorProducts(d).length, why: "Doctor on leave", reason: "", notes: "" };
+  closeCall();
+  document.body.insertAdjacentHTML("beforeend", `<div id="callModal" class="fixed inset-0 modal-bg z-50 overflow-y-auto p-3"><div class="bg-white rounded-2xl max-w-md mx-auto p-4 text-sm"><div id="callBox" class="space-y-3"></div><div id="callPast" class="space-y-2 border-t mt-4 pt-3"></div></div></div>`);
+  drawCall(); drawPast();
+}
+// This doctor's calls of the last 3 months, newest first
+function drawPast() {
+  const box = document.getElementById("callPast"); if (!box) return;
+  const since = new Date(todayStr()); since.setUTCMonth(since.getUTCMonth() - 3);
+  const from = since.toISOString().slice(0, 10);
+  const list = db.calls.filter(c => c.doctorId === qc.id && c.date >= from).map((c, i) => [c, i]).sort((a, b) => b[0].date.localeCompare(a[0].date) || b[1] - a[1]).map(x => x[0]);
+  const promise = list.flatMap(c => (c.items || []).filter(i => i.commitment).map(i => i.product + ": " + i.commitment + " (" + c.date + ")"))[0];
+  box.innerHTML = `<h4 class="font-extrabold">Last 3 months</h4>
+    <p class="text-xs text-slate-600">${list.length ? list.filter(c => c.status !== "Not Available").length + " visits • last visit " + (list.find(c => c.status !== "Not Available")?.date || "none") + (promise ? "<br>Latest commitment: " + esc(promise) : "") : "No calls yet."}</p>
+    ${list.map(c => `<details class="border rounded-lg p-2 text-xs bg-slate-50"><summary><b>${esc(c.date)}</b> • ${esc(c.status)}${c.product ? " • " + esc(c.product) : ""}</summary><div class="mt-1 whitespace-pre-wrap">${esc(c.notes || "No discussion written.")}</div>${c.mrId === currentUser.id ? `<div class="flex gap-2 mt-2"><button type="button" onclick="editCall('${c.id}')" class="px-3 py-1.5 rounded-lg bg-sky-100 text-sky-900 font-bold">Edit</button><button type="button" onclick="removeCall('${c.id}')" class="px-3 py-1.5 rounded-lg bg-rose-100 text-rose-800 font-bold">Remove</button></div>` : ""}</details>`).join("")}`;
 }
 // Everything typed is kept in qc, so redrawing never loses it
 function drawCall() {
-  const d = db.doctors.find(x => x.id === qc.id), own = doctorProducts(d), away = qc.status === "Not Available";
+  const d = callDoctor(), own = doctorProducts(d), away = qc.status === "Not Available";
   const list = qc.all ? [...new Set([...own, ...db.settings.products])] : own;
   const btn = (on, label, click) => `<button type="button" onclick="${click}" class="px-3 py-2 rounded-xl text-xs font-bold ${on ? "tab-active" : "bg-slate-100"}">${esc(label)}</button>`;
   document.getElementById("callBox").innerHTML = `<h3 class="font-extrabold">${esc(d.name)}</h3>
@@ -1133,7 +1175,7 @@ function drawCall() {
     <div class="flex gap-2"><button type="button" onclick="saveCall()" class="flex-1 py-2.5 rounded-xl bg-teal-700 text-white font-bold">Save</button><button type="button" onclick="closeCall()" class="px-4 rounded-xl bg-slate-100 font-bold">Cancel</button></div>`;
 }
 function tapProduct(all, own) {
-  const d = db.doctors.find(x => x.id === qc.id), p = all >= 0 ? db.settings.products[all] : doctorProducts(d)[own];
+  const d = callDoctor(), p = all >= 0 ? db.settings.products[all] : doctorProducts(d)[own];
   if (p in qc.items) delete qc.items[p]; else qc.items[p] = "";
   drawCall();
 }
@@ -1142,14 +1184,17 @@ function sameAsLast() {
   qc.all = true; drawCall();
 }
 function saveCall() {
-  const d = db.doctors.find(x => x.id === qc.id), away = qc.status === "Not Available";
+  const d = callDoctor(), away = qc.status === "Not Available";
   const items = away ? [] : Object.entries(qc.items).map(([product, commitment]) => ({ product, commitment: commitment.trim() }));
   if (!away && !items.length) return alert("Tap at least one product.");
   if (away && qc.why === "Call not done" && !qc.reason.trim()) return alert("Write the reason.");
   const notes = away ? qc.why + (qc.why === "Call not done" ? ": " + qc.reason.trim() : "")
     : [qc.notes.trim(), ...items.filter(i => i.commitment).map(i => "Commitment " + i.product + ": " + i.commitment)].filter(Boolean).join("\n");
-  db.calls.push({ id: uid("call"), mrId: currentUser.id, doctorId: d.id, doctorName: d.name || "Doctor", date: todayStr(), product: items.map(i => i.product).join(", "), items, status: qc.status, notes, nextPlan: "" });
-  closeCall(); saveDB("Logged call"); renderView();
+  const data = { product: items.map(i => i.product).join(", "), items, status: qc.status, notes };
+  const old = qc.edit && db.calls.find(x => x.id === qc.edit);
+  if (old) Object.assign(old, data); // the call keeps its original date
+  else db.calls.push({ id: uid("call"), mrId: currentUser.id, doctorId: qc.id, doctorName: d.name || "Doctor", date: todayStr(), ...data, nextPlan: "" });
+  closeCall(); saveDB(old ? "Edited call" : "Logged call"); renderView();
 }
 
 // CALL LOGGER: search a doctor, or tap one from today's plan
@@ -1164,7 +1209,7 @@ function findDoctor(q) {
 }
 function viewCalls() {
   const docs = db.doctors.filter(d => d.mrId === currentUser.id);
-  const calls = db.calls.filter(c => c.mrId === currentUser.id).slice(-20).reverse();
+  const calls = db.calls.filter(c => c.mrId === currentUser.id).slice(-50).reverse();
   const today = planItems(todayStr(), todayStr()).map(p => docs.find(d => d.id === p.doctorId)).filter(Boolean);
   const done = id => calls.some(c => c.doctorId === id && c.date === todayStr());
   return `<div class="grid lg:grid-cols-2 gap-4">
@@ -1175,7 +1220,7 @@ function viewCalls() {
       <div class="space-y-1">${docs.map(d => `<button onclick="openCall('${d.id}')" class="found hidden w-full text-left border rounded-lg p-2" data-text="${esc([d.name, d.city, d.specialty].filter(Boolean).join(" ").toLowerCase())}"><b>${esc(d.name)}</b> <span class="text-xs text-slate-500">${esc([d.city, d.specialty].filter(Boolean).join(" • "))}</span></button>`).join("")}</div>
       <p id="noDoctor" class="hidden text-slate-500">No doctor found.</p>
     </div>
-    <div class="card p-4 space-y-2 max-h-[520px] overflow-y-auto"><h3 class="font-extrabold text-base">Call History</h3>${calls.map(c => `<div class="p-3 rounded-xl border bg-slate-50 text-xs"><b>${esc(c.doctorName)}</b> • ${esc(c.product || c.status)} <span class="float-right text-slate-400">${esc(c.date)}</span><div class="text-slate-600 mt-1 whitespace-pre-wrap">${esc(c.notes)}</div></div>`).join("") || "<p class='text-sm text-slate-500'>No calls yet.</p>"}</div>
+    <div class="card p-4 space-y-2 max-h-[520px] overflow-y-auto"><h3 class="font-extrabold text-base">Call History</h3>${calls.map(c => `<div class="p-3 rounded-xl border bg-slate-50 text-xs"><b>${esc(c.doctorName)}</b> • ${esc(c.product || c.status)} <span class="float-right text-slate-400">${esc(c.date)}</span><div class="text-slate-600 mt-1 whitespace-pre-wrap">${esc(c.notes)}</div><div class="flex gap-2 mt-2"><button onclick="editCall('${c.id}')" class="px-3 py-1.5 rounded-lg bg-sky-100 text-sky-900 font-bold">Edit</button><button onclick="removeCall('${c.id}')" class="px-3 py-1.5 rounded-lg bg-rose-100 text-rose-800 font-bold">Remove</button></div></div>`).join("") || "<p class='text-sm text-slate-500'>No calls yet.</p>"}</div>
   </div>`;
 }
 
@@ -1605,15 +1650,17 @@ function viewReview() {
     ${team}${list("Not met", r.rows.filter(x => !x.n), true)}${list("Met once", r.rows.filter(x => x.n === 1))}${list("Met 2 or more times", r.rows.filter(x => x.n > 1))}</div>`;
 }
 
-const counters = list => `<div class="grid grid-cols-4 gap-2">${list.map(([label, value]) => `<div class="card p-2 text-center"><div class="text-lg font-extrabold text-teal-700">${value}</div><div class="text-[10px] text-slate-500 leading-tight">${label}</div></div>`).join("")}</div>`;
+const counters = list => `<div class="grid grid-cols-4 gap-2">${list.map(([label, value], i) => `<div class="card tile tile${i} p-2 text-center"><div class="text-xl font-extrabold">${value}</div><div class="text-[10px] font-bold leading-tight">${label}</div></div>`).join("")}</div>`;
+const hero = () => `<div class="hero"><div class="text-xs">${new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}</div><div class="text-xl font-extrabold">Hello, ${esc(currentUser.name)}</div></div>`;
+const tint = (name, html) => `<div class="tint ${name}">${html}</div>`;
 function planDone() {
   const items = planItems(todayStr(), todayStr());
   return items.filter(p => db.calls.some(c => c.doctorId === p.doctorId && c.date === p.date && c.status !== "Not Available")).length + "/" + items.length;
 }
 function viewMrHome() {
   const docs = db.doctors.filter(d=>d.mrId===currentUser.id), calls = db.calls.filter(c=>c.mrId===currentUser.id&&c.date===todayStr()), tasks = db.assignments.filter(a=>a.toId===currentUser.id&&a.status==="PENDING"), plan = db.weeklyPlans.filter(p=>p.mrId===currentUser.id&&!p.type).slice(-1)[0];
-  return counters([["Today's plan done", planDone()], ["Calls today", calls.length], ["Pending tasks", tasks.length], ["Doctors", docs.length]]) + todayPanel() + dailyCard("mr", true) +
-    `<details class="card p-4"><summary class="font-extrabold">Weekly plan summary</summary><pre class="mt-2 text-xs whitespace-pre-wrap">${esc(plan?.summary || "Prepared automatically on Saturday.")}</pre></details>`;
+  return hero() + counters([["Today's plan done", planDone()], ["Calls today", calls.length], ["Pending tasks", tasks.length], ["Doctors", docs.length]]) + tint("plan-tint", todayPanel()) + tint("learn-tint", dailyCard("mr", true)) +
+    `<details class="card week-tint p-4"><summary class="font-extrabold">Weekly plan summary</summary><pre class="mt-2 text-xs whitespace-pre-wrap">${esc(plan?.summary || "Prepared automatically on Saturday.")}</pre></details>`;
 }
 let planBusy = false, planTried = 0;
 async function genPlan() {
@@ -1633,7 +1680,7 @@ setInterval(() => genPlan().catch(() => { planBusy = false; }), 60000);
 
 function viewMgrHome() {
   const mrs = visibleMRs(), ids = mrs.map(m=>m.id);
-  return counters([["MRs", mrs.length], ["Calls today", db.calls.filter(c => ids.includes(c.mrId) && c.date === todayStr()).length], ["Pending tasks", db.assignments.filter(a => ids.includes(a.toId) && a.status === "PENDING").length], ["Doctors", db.doctors.filter(d => ids.includes(d.mrId)).length]]) + todayPanel() + dailyCard(audience(), true);
+  return hero() + counters([["MRs", mrs.length], ["Calls today", db.calls.filter(c => ids.includes(c.mrId) && c.date === todayStr()).length], ["Pending tasks", db.assignments.filter(a => ids.includes(a.toId) && a.status === "PENDING").length], ["Doctors", db.doctors.filter(d => ids.includes(d.mrId)).length]]) + tint("plan-tint", todayPanel()) + tint("learn-tint", dailyCard(audience(), true));
 }
 
 function viewHistory() {
