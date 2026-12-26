@@ -353,7 +353,8 @@ async function syncToSheet(notify = false) {
     localStorage.setItem("rb_verified", "1");
     if (currentUser) {
       const me = db.users.find(u => u.id === currentUser.id);
-      if (!me) logout();
+      // log out if the seat was removed, stopped, or given to someone else
+      if (!me || me.active === false || me.username !== currentUser.username || me.pin !== currentUser.pin) logout();
       else { currentUser = me; if (before !== JSON.stringify(db) && !formBusy()) renderView(); }
     }
     lastSyncError = "";
@@ -388,7 +389,7 @@ document.getElementById("loginForm").addEventListener("submit", async (e) => {
     box.textContent = !db.settings.syncToken ? "Enter the sync password to use this phone." : "This phone is not verified. " + (lastSyncError || "Check the sync password and internet.");
     box.classList.remove("hidden"); return;
   }
-  const found = db.users.find(x => x.username.toLowerCase() === u && x.pin === p);
+  const found = db.users.find(x => x.username.toLowerCase() === u && x.pin === p && x.active !== false);
   const err = document.getElementById("loginError");
   if (!found) { err.textContent = lastSyncError ? "Login failed. Sync error: " + lastSyncError : "Invalid username or PIN."; err.classList.remove("hidden"); return; }
   err.classList.add("hidden");
@@ -407,6 +408,8 @@ document.getElementById("loginForm").addEventListener("submit", async (e) => {
 
 function enterApp(found, tab) {
   currentUser = found;
+  planWeek = planDay = null; planMr = "ALL"; rvFrom = null; rvPick = new Set();
+  setTimeout(runRepeat, 4000); // after the first sync
   document.getElementById("loginScreen").classList.add("hidden");
   document.getElementById("appShell").classList.remove("hidden");
   document.getElementById("userMeta").textContent = `${found.name} • ${found.role} • ${found.territory || "HQ"}`;
@@ -418,7 +421,7 @@ function enterApp(found, tab) {
   ensureWeek();
 }
 
-function logout() { localStorage.removeItem("rb_session"); document.getElementById("docModal")?.remove(); logAudit("Logged out"); currentUser = null; document.getElementById("appShell").classList.add("hidden"); document.getElementById("loginScreen").classList.remove("hidden"); }
+function logout() { localStorage.removeItem("rb_session"); document.getElementById("docModal")?.remove(); document.getElementById("pickModal")?.remove(); closeUser(); logAudit("Logged out"); currentUser = null; document.getElementById("appShell").classList.add("hidden"); document.getElementById("loginScreen").classList.remove("hidden"); }
 
 function tabsForRole(role) {
   if (role === "ADMIN") return [
@@ -428,6 +431,7 @@ function tabsForRole(role) {
     { id: "quiz", label: "Quiz Scores" },
     { id: "rm_assign", label: "Assign & Strategy" },
     { id: "plan", label: "Call Plan" },
+    { id: "review", label: "Review" },
     { id: "feedback", label: "Feedback Queue" },
     { id: "audit", label: "Audit Log" },
     { id: "settings", label: "API & Sheet" }
@@ -437,6 +441,7 @@ function tabsForRole(role) {
     { id: "doctors", label: "Doctors & Filters" },
     { id: "calls", label: "Call Logger" },
     { id: "plan", label: "Call Plan" },
+    { id: "review", label: "Review" },
     { id: "competitors", label: "Competitors" },
     { id: "assignments", label: "Assignments" },
     { id: "coaching", label: "Learning" },
@@ -451,6 +456,7 @@ function tabsForRole(role) {
     { id: "quiz", label: "Quiz Scores" },
     { id: "history", label: "Call History" },
     { id: "plan", label: "Call Plan" },
+    { id: "review", label: "Review" },
     { id: "competitors", label: "Competitors" },
     { id: "tree", label: "Hierarchy Tree" },
     { id: "feedback", label: "Feedback & Contact" }
@@ -478,7 +484,7 @@ function renderView() {
   const kept = JSON.parse(localStorage.getItem("rb_session") || "null");
   if (kept) localStorage.setItem("rb_session", JSON.stringify({ ...kept, tab: activeTab }));
   const map = {
-    tree: viewTree, doctors: viewDoctors, plan: viewPlan, coaching: viewCoaching, quiz: viewQuiz,
+    tree: viewTree, doctors: viewDoctors, plan: viewPlan, review: viewReview, coaching: viewCoaching, quiz: viewQuiz,
     feedback: viewFeedback, audit: viewAudit, settings: viewSettings,
     mr_home: viewMrHome, calls: viewCalls, competitors: viewCompetitors, assignments: viewAssignments,
     mgr_home: viewMgrHome, rm_assign: viewRmAssign, history: viewHistory
@@ -494,43 +500,145 @@ function renderNode(u) {
     <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border border-slate-200 bg-slate-50/80">
       <div class="flex items-center gap-2 flex-wrap text-sm">
         <span class="badge ${badge}">${u.role}</span>
-        <b>${esc(u.name)}</b>
+        <b>${esc(u.name)}</b>${u.active === false ? ' <span class="text-[11px] text-rose-700 font-bold">Login stopped</span>' : ""}
         <span class="text-xs text-slate-500">${esc(u.territory || "")}</span>
         ${currentUser.role === "ADMIN" ? `<span class="text-[11px] text-slate-500 bg-white px-2 py-0.5 rounded border">user: <b>${esc(u.username)}</b> • pin: <b>${esc(u.pin)}</b></span>` : ""}
       </div>
-      ${currentUser.role === "ADMIN" && u.role !== "ADMIN" ? `<button onclick="delUser('${u.id}')" class="text-xs text-rose-600 font-semibold hover:underline">Remove</button>` : ""}
+      ${currentUser.role === "ADMIN" ? `<button onclick="manageUser('${u.id}')" class="px-3 py-1.5 rounded-lg bg-slate-800 text-white text-xs font-bold">Manage</button>` : ""}
     </div>
     ${kids.length ? `<div class="tree-line">${kids.map(renderNode).join("")}</div>` : ""}
   </div>`;
 }
 
+// HIERARCHY (changes by Admin only). A user is a "seat": doctors, calls and team stay with the seat.
+const RANK = { ADMIN: 0, BM: 1, SM: 2, RM: 3, MR: 4 };
+const userById = id => db.users.find(u => u.id === id);
+const teamOf = id => db.users.filter(u => u.parentId === id);
+const doctorsOf = id => db.doctors.filter(d => d.mrId === id).length;
+const userOption = (u, sel) => `<option value="${u.id}" ${u.id === sel ? "selected" : ""}>${u.role} · ${esc(u.name)}${u.active === false ? " (inactive)" : ""}</option>`;
+
 function viewTree() {
-  const root = currentUser.role === "ADMIN" ? db.users.find(u => u.role === "ADMIN") : currentUser;
-  const parents = db.users.filter(u => u.role !== "MR").map(u => `<option value="${u.id}">${u.role} — ${esc(u.name)}</option>`).join("");
-  return `<div class="grid lg:grid-cols-3 gap-6">
-    <div class="lg:col-span-2 card p-5"><h3 class="font-extrabold text-base mb-1">Organization Hierarchy (Admin at Top)</h3><p class="text-xs text-slate-500 mb-3">Admin &rarr; BM &rarr; SM &rarr; RM &rarr; MR</p>${root ? renderNode(root) : ""}</div>
-    ${currentUser.role === "ADMIN" ? `<div class="card p-5 h-fit"><h3 class="font-extrabold text-base mb-3">Create User Seat</h3>
-      <form onsubmit="createUser(event)" class="space-y-2.5 text-sm">
-        <select id="nuRole" class="w-full border rounded-xl p-2"><option value="BM">BM</option><option value="SM">SM</option><option value="RM">RM</option><option value="MR" selected>MR</option></select>
-        <select id="nuParent" class="w-full border rounded-xl p-2">${parents}</select>
-        <input id="nuName" required placeholder="Full Name" class="w-full border rounded-xl p-2" />
-        <input id="nuCity" required placeholder="City / Territory" class="w-full border rounded-xl p-2" />
-        <div class="grid grid-cols-2 gap-2">
-          <input id="nuUser" required placeholder="Username" class="w-full border rounded-xl p-2" />
-          <input id="nuPin" required placeholder="PIN" class="w-full border rounded-xl p-2" />
-        </div>
-        <button class="w-full py-2.5 rounded-xl bg-teal-700 text-white font-bold">Create Account</button>
-      </form></div>` : ""}
-  </div>`;
+  const admin = currentUser.role === "ADMIN";
+  const root = admin ? db.users.find(u => u.role === "ADMIN") : currentUser;
+  const lost = admin ? db.users.filter(u => u.role !== "ADMIN" && !userById(u.parentId)) : [];
+  return `<div class="card p-4"><h3 class="font-extrabold text-base mb-1">Organization Hierarchy</h3><p class="text-xs text-slate-500 mb-3">Admin &rarr; BM &rarr; SM &rarr; RM &rarr; MR${admin ? ". Tap Manage to edit, add, move or hand over." : ""}</p>${root ? renderNode(root) : ""}
+    ${lost.length ? `<h4 class="font-bold text-rose-700 mt-3">No manager: tap Manage, then set "Reports to"</h4>${lost.map(renderNode).join("")}` : ""}</div>`;
 }
-function createUser(e) {
+
+let edit = null; // { id, mode }
+const closeUser = () => document.getElementById("userModal")?.remove();
+function manageUser(id, mode = "menu") {
+  if (currentUser.role !== "ADMIN") return;
+  const u = userById(id); if (!u) return;
+  edit = { id, mode };
+  const field = (key, label, value = "") => `<label class="block text-xs font-bold">${label}<input id="um_${key}" required value="${esc(value)}" autocapitalize="none" autocomplete="off" class="border rounded-lg p-2 w-full text-sm" /></label>`;
+  const select = (key, label, options, extra = "") => `<label class="block text-xs font-bold">${label}<select id="um_${key}" ${extra} class="border rounded-lg p-2 w-full text-sm">${options}</select></label>`;
+  const person = p => field("name", "Full name", p.name) + field("user", "Username", p.username) + field("pin", "PIN (4 or more)", p.pin) + field("city", "City / Territory", p.territory);
+  const roles = list => list.map(r => `<option ${r === u.role ? "selected" : ""}>${r}</option>`).join("");
+  const team = teamOf(id), isAdmin = u.role === "ADMIN";
+  let title = "", body = "", save = "Save";
+  if (mode === "menu") {
+    const go = (m, text) => `<button type="button" onclick="manageUser('${id}','${m}')" class="w-full text-left px-3 py-2.5 rounded-xl bg-slate-100 font-bold">${text}</button>`;
+    title = u.role + " · " + u.name;
+    body = go("edit", "Edit name, username, PIN, role, manager") +
+      (u.role !== "MR" ? go("below", "Add a person below") : "") +
+      (!isAdmin && RANK[u.role] - RANK[userById(u.parentId)?.role || "ADMIN"] > 1 ? go("above", "Add a level above (between)") : "") +
+      (team.length ? go("team", `Move whole team (${team.length}) to another head`) : "") +
+      (!isAdmin ? go("replace", "New person takes this seat") : "") +
+      (u.role === "MR" && doctorsOf(id) ? go("hand", `Hand over ${doctorsOf(id)} doctors to another MR`) : "") +
+      (!isAdmin ? `<button type="button" onclick="toggleUser('${id}')" class="w-full text-left px-3 py-2.5 rounded-xl bg-amber-100 font-bold">${u.active === false ? "Activate login" : "Stop login (person left)"}</button><button type="button" onclick="delUser('${id}')" class="w-full text-left px-3 py-2.5 rounded-xl bg-rose-100 text-rose-800 font-bold">Delete empty seat</button>` : "");
+  } else if (mode === "edit") {
+    title = "Edit " + u.name;
+    body = person(u) + (isAdmin ? "" : select("role", "Role", roles(["BM", "SM", "RM", "MR"])) + select("parent", "Reports to", db.users.filter(x => x.id !== id && x.role !== "MR").map(x => userOption(x, u.parentId)).join("")));
+  } else if (mode === "below") {
+    const list = ["BM", "SM", "RM", "MR"].filter(r => RANK[r] > RANK[u.role]);
+    title = "Add below " + u.name;
+    body = select("role", "Role", list.map((r, i) => `<option ${i === 0 ? "selected" : ""}>${r}</option>`).join("")) + person({});
+  } else if (mode === "above") {
+    const boss = userById(u.parentId);
+    const list = ["BM", "SM", "RM"].filter(r => RANK[r] > RANK[boss.role] && RANK[r] < RANK[u.role]);
+    title = "New level between " + boss.name + " and " + u.name;
+    body = select("role", "Role", list.map(r => `<option>${r}</option>`).join("")) + person({}) +
+      `<p class="text-xs font-bold pt-1">Who moves under the new person?</p>` + teamOf(boss.id).map(x => `<label class="flex gap-2 items-center text-sm"><input type="checkbox" class="um_move" value="${x.id}" ${x.id === id ? "checked" : ""} /> ${x.role} · ${esc(x.name)}</label>`).join("");
+  } else if (mode === "team") {
+    const top = Math.min(...team.map(x => RANK[x.role]));
+    title = "Move team of " + u.name;
+    body = select("parent", "New head", db.users.filter(x => x.id !== id && x.active !== false && RANK[x.role] < top).map(x => userOption(x)).join(""));
+    save = "Move team";
+  } else if (mode === "replace") {
+    title = "New person in the seat of " + u.name;
+    body = `<p class="text-xs text-slate-600">The doctors, plans, team and history stay in this seat. The old username and PIN stop working.</p>` + person({ territory: u.territory });
+    save = "Replace";
+  } else if (mode === "hand") {
+    title = "Hand over doctors of " + u.name;
+    body = select("to", "Give to", db.users.filter(x => x.role === "MR" && x.id !== id && x.active !== false).map(x => userOption(x)).join("")) +
+      `<p class="text-xs text-slate-600">Doctors and plans from today move. Old calls stay recorded under ${esc(u.name)}.</p>`;
+    save = "Hand over";
+  }
+  closeUser();
+  document.body.insertAdjacentHTML("beforeend", `<div id="userModal" class="fixed inset-0 modal-bg z-50 overflow-y-auto p-3"><form onsubmit="saveSeat(event)" class="bg-white rounded-2xl max-w-md mx-auto p-4 space-y-2 text-sm"><h3 class="font-extrabold">${esc(title)}</h3>${body}
+    <div class="flex gap-2 pt-1">${mode === "menu" ? "" : `<button class="flex-1 py-2.5 rounded-xl bg-teal-700 text-white font-bold">${save}</button>`}<button type="button" onclick="closeUser()" class="flex-1 py-2.5 rounded-xl bg-slate-200 font-bold">Close</button></div></form></div>`);
+}
+
+function finishSeat(message) { closeUser(); saveDB(message); renderView(); }
+function saveSeat(e) {
   e.preventDefault();
-  const username = document.getElementById("nuUser").value.trim().toLowerCase();
-  if (db.users.some(u => u.username.toLowerCase() === username)) return alert("Username exists.");
-  db.users.push({ id: uid("u"), name: document.getElementById("nuName").value.trim(), username, pin: document.getElementById("nuPin").value.trim(), role: document.getElementById("nuRole").value, parentId: document.getElementById("nuParent").value, territory: document.getElementById("nuCity").value.trim() });
-  saveDB("Created user " + username); renderView();
+  if (currentUser.role !== "ADMIN") return;
+  const { id, mode } = edit, u = userById(id), val = k => document.getElementById("um_" + k)?.value.trim();
+  if (!u) return closeUser();
+  if (mode === "team") {
+    const to = val("parent"); if (!to) return alert("No suitable head. Add one first.");
+    teamOf(id).forEach(x => x.parentId = to);
+    return finishSeat("Moved team of " + u.name);
+  }
+  if (mode === "hand") {
+    const to = val("to"); if (!to) return alert("No other MR. Add one first.");
+    const today = todayStr();
+    db.doctors.forEach(d => { if (d.mrId === id) d.mrId = to; });
+    db.weeklyPlans.forEach(p => { if (p.type === "call" && p.mrId === id && p.date >= today) p.mrId = to; });
+    db.assignments.forEach(a => { if (a.toId === id && a.date >= today) a.toId = to; });
+    return finishSeat("Handed over doctors of " + u.name);
+  }
+  const name = val("name"), username = val("user").toLowerCase(), pin = val("pin"), territory = val("city");
+  const own = mode === "edit" || mode === "replace" ? id : "";
+  if (!name || !username || pin.length < 4) return alert("Enter name, username and a PIN of 4 or more.");
+  if (db.users.some(x => x.id !== own && x.username.toLowerCase() === username)) return alert("This username is already used.");
+  if (mode === "below" || mode === "above") {
+    const boss = mode === "below" ? id : u.parentId;
+    const person = { id: uid("u"), name, username, pin, territory, role: val("role"), parentId: boss };
+    if (mode === "above") {
+      const move = [...document.querySelectorAll(".um_move:checked")].map(c => userById(c.value));
+      if (!move.length) return alert("Tick at least one person to move.");
+      if (move.some(x => RANK[x.role] <= RANK[person.role])) return alert("Untick people at the same or higher level than " + person.role + ".");
+      move.forEach(x => x.parentId = person.id);
+    }
+    db.users.push(person);
+    return finishSeat("Added user " + username);
+  }
+  if (mode === "edit" && u.role !== "ADMIN") {
+    const role = val("role"), boss = userById(val("parent"));
+    if (!boss || RANK[boss.role] >= RANK[role]) return alert("The manager must be at a higher level than " + role + ".");
+    if (teamOf(id).some(x => RANK[x.role] <= RANK[role])) return alert("First use 'Move whole team', because this role cannot head the current team.");
+    if (u.role === "MR" && role !== "MR" && doctorsOf(id)) return alert("First hand over this MR's doctors.");
+    Object.assign(u, { role, parentId: boss.id });
+  }
+  if (mode === "replace") u.active = true;
+  const old = u.name;
+  Object.assign(u, { name, username, pin, territory });
+  if (u.id === currentUser.id) currentUser = u;
+  finishSeat(mode === "replace" ? `Seat changed from ${old} to ${name}` : "Edited user " + username);
 }
-function delUser(id) { db.users = db.users.filter(u => u.id !== id); saveDB("Removed user " + id); renderView(); }
+function toggleUser(id) {
+  const u = userById(id); u.active = u.active === false;
+  finishSeat((u.active ? "Activated " : "Stopped login of ") + u.username);
+}
+function delUser(id) {
+  const u = userById(id);
+  if (teamOf(id).length || doctorsOf(id)) return alert("Move the team and hand over the doctors first. Or use 'Stop login' and keep the records.");
+  if (db.calls.some(c => c.mrId === id)) return alert("This seat has call history. Use 'Stop login' to keep it.");
+  db.users = db.users.filter(x => x.id !== id);
+  finishSeat("Removed user " + u.username);
+}
 
 // DOCTORS + COLOR CODING + ADVANCED 1-100 DAILY/MONTHLY FILTERS
 function viewDoctors() {
@@ -1239,23 +1347,180 @@ function todayPanel() {
   const items = planItems(todayStr(), todayStr());
   return `<details class="card p-4" ${localStorage.getItem("rb_plan_min") ? "" : "open"} ontoggle="this.open ? localStorage.removeItem('rb_plan_min') : localStorage.setItem('rb_plan_min', '1')"><summary class="font-extrabold text-base cursor-pointer">Today's plan (${items.length})</summary><div class="space-y-2 mt-2">${items.map(p => planCard(p, true)).join("") || '<p class="text-sm text-slate-500">No doctor planned.</p>'}</div></details>`;
 }
-function viewPlan() {
-  const t = todayStr(), monday = addDays(t, -((new Date(t).getUTCDay() + 6) % 7));
-  const items = planMode === "daily" ? planItems(t, t) : planMode === "weekly" ? planItems(monday, addDays(monday, 6)) : planItems("2000-01-01", addDays(t, -1)).reverse().slice(0, 50);
-  const docs = db.doctors.filter(d => visibleMRs().some(m => m.id === d.mrId));
-  return `<form onsubmit="addPlan(event)" class="card p-4 flex flex-wrap gap-2 text-sm"><select id="plDr" required class="border rounded-lg p-2"><option value="">Select doctor</option>${docs.map(d => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join("")}</select><input id="plDate" type="date" required value="${t}" class="border rounded-lg p-2" /><button class="px-4 py-2 rounded-xl bg-teal-700 text-white font-bold">Add to plan</button></form>
-  <div class="card p-4 space-y-2"><div class="flex gap-2">${["daily", "weekly", "history"].map(m => `<button onclick="planMode='${m}';renderView()" class="px-4 py-1.5 rounded-xl text-xs font-bold ${planMode === m ? "tab-active" : "bg-slate-100"}">${m[0].toUpperCase() + m.slice(1)}</button>`).join("")}</div>${items.map(p => planCard(p)).join("") || '<p class="text-sm text-slate-500">Nothing here yet.</p>'}</div>`;
+// CALL PLAN
+const mondayOf = d => addDays(d, -((new Date(d).getUTCDay() + 6) % 7));
+const dayName = d => ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][new Date(d).getUTCDay()];
+const nice = d => dayName(d) + " " + Number(d.slice(8)) + "/" + Number(d.slice(5, 7));
+let planWeek = null, planDay = null, planMr = "ALL", pickSet = new Set();
+const planDoctors = () => db.doctors.filter(d => visibleMRs().some(m => m.id === d.mrId) && (planMr === "ALL" || d.mrId === planMr));
+const planFor = (from, to) => planItems(from, to).filter(p => planMr === "ALL" || p.mrId === planMr);
+const isStrategy = p => db.assignments.some(a => a.doctorId === p.doctorId && a.date === p.date);
+const planned = (doctorId, date) => db.weeklyPlans.some(p => p.type === "call" && p.doctorId === doctorId && p.date === date) || db.assignments.some(a => a.doctorId === doctorId && a.date === date);
+// A new id each time, so a doctor can be added again after being removed
+function putPlan(doctorId, date) {
+  const d = db.doctors.find(x => x.id === doctorId);
+  if (!d || planned(doctorId, date)) return 0;
+  db.weeklyPlans.push({ id: uid("cp"), type: "call", mrId: d.mrId, doctorId, date, by: currentUser.id });
+  return 1;
 }
-function addPlan(e) {
-  e.preventDefault();
-  const d = db.doctors.find(x => x.id === document.getElementById("plDr").value), date = document.getElementById("plDate").value;
-  const id = "cp_" + d.id + "_" + date;
-  if (db.deleted) delete db.deleted[id];
-  if (!db.weeklyPlans.some(p => p.id === id)) db.weeklyPlans.push({ id, type: "call", mrId: d.mrId, doctorId: d.id, date, by: currentUser.id });
+const dropPlan = (doctorId, date) => db.weeklyPlans = db.weeklyPlans.filter(p => !(p.type === "call" && p.doctorId === doctorId && p.date === date));
+function removePlan(doctorId, date) { dropPlan(doctorId, date); saveDB("Removed from plan"); renderView(); }
+function movePlan(doctorId, date, to) {
+  if (!to || to === date) return;
+  dropPlan(doctorId, date); putPlan(doctorId, to); saveDB("Moved plan"); renderView();
+}
+function copyPlan(from, to, label) {
+  const n = planFor(from, to).reduce((t, p) => t + putPlan(p.doctorId, addDays(p.date, 7)), 0);
+  saveDB("Copied plan"); renderView();
+  alert(n + " visits copied to " + label + ". Visits already there were not added twice.");
+}
+
+// Repeat weekly: one setting for each MR, saved with the plans
+const repeatOf = mrId => db.weeklyPlans.find(p => p.id === "rep_" + mrId);
+function setRepeat(mrId, on) {
+  let r = repeatOf(mrId);
+  if (!r) db.weeklyPlans.push(r = { id: "rep_" + mrId, type: "repeat", mrId });
+  r.on = on; r.filled = "";
+  saveDB("Repeat weekly " + (on ? "on" : "off"));
+  runRepeat(); renderView();
+}
+function runRepeat() {
+  if (!currentUser) return;
+  const t = todayStr(), monday = mondayOf(t), weekend = [0, 6].includes(new Date(t).getUTCDay());
+  let changed = false;
+  visibleMRs().forEach(m => {
+    const r = repeatOf(m.id);
+    if (!r?.on) return;
+    const manual = from => db.weeklyPlans.filter(p => p.type === "call" && p.mrId === m.id && p.date >= from && p.date <= addDays(from, 6));
+    // At the weekend fill next week. If the app stayed closed, fill an empty current week instead.
+    const target = weekend ? addDays(monday, 7) : monday;
+    if (r.filled >= target) return;
+    const source = manual(addDays(target, -7));
+    if (!source.length || (!weekend && manual(target).length)) return;
+    source.forEach(p => {
+      const date = addDays(p.date, 7), id = "cpr_" + p.doctorId + "_" + date;
+      if (!planned(p.doctorId, date) && !db.deleted?.[id]) db.weeklyPlans.push({ id, type: "call", mrId: m.id, doctorId: p.doctorId, date, by: "repeat" });
+    });
+    r.filled = target; changed = true;
+  });
+  if (changed) saveDB("Repeated weekly plan");
+}
+
+// Add several doctors at once
+function openPick(date) {
+  pickSet = new Set();
+  const docs = planDoctors().filter(d => !planned(d.id, date)).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  const cities = [...new Set(docs.map(d => d.city).filter(Boolean))];
+  document.getElementById("pickModal")?.remove();
+  document.body.insertAdjacentHTML("beforeend", `<div id="pickModal" class="fixed inset-0 modal-bg z-50 overflow-y-auto p-3"><div class="bg-white rounded-2xl max-w-xl mx-auto p-4 space-y-2 text-sm">
+    <h3 class="font-extrabold">Add doctors for ${nice(date)}</h3>
+    <input id="pkText" oninput="filterPick()" placeholder="Search name or specialty" class="border rounded-lg p-2 w-full" />
+    <select id="pkCity" onchange="filterPick()" class="border rounded-lg p-2 w-full"><option value="">All cities</option>${cities.map(c => `<option>${esc(c)}</option>`).join("")}</select>
+    <div class="space-y-1">${docs.map(d => `<label class="pk flex gap-2 items-center border rounded-lg p-2" data-city="${esc(d.city || "")}" data-text="${esc((d.name + " " + (d.specialty || "")).toLowerCase())}"><input type="checkbox" onchange="this.checked ? pickSet.add('${d.id}') : pickSet.delete('${d.id}')" /> <span><b>${esc(d.name)}</b> <span class="text-slate-500 text-xs">${esc([d.city, d.potential].filter(Boolean).join(" • "))}</span></span></label>`).join("") || '<p class="text-slate-500">No more doctors to add.</p>'}</div>
+    <div class="flex gap-2 sticky bottom-0 bg-white py-2"><button onclick="addPicked('${date}')" class="flex-1 py-2.5 rounded-xl bg-teal-700 text-white font-bold">Add</button><button onclick="document.getElementById('pickModal').remove()" class="px-4 rounded-xl bg-slate-100 font-bold">Cancel</button></div></div></div>`);
+}
+function filterPick() {
+  const q = document.getElementById("pkText").value.toLowerCase(), city = document.getElementById("pkCity").value;
+  document.querySelectorAll("#pickModal .pk").forEach(el => el.style.display = el.dataset.text.includes(q) && (!city || el.dataset.city === city) ? "" : "none");
+}
+function addPicked(date) {
+  pickSet.forEach(id => putPlan(id, date));
+  document.getElementById("pickModal").remove();
   saveDB("Added call plan"); renderView();
 }
+
+const mrSelect = () => currentUser.role === "MR" ? "" : `<select onchange="planMr=this.value;renderView()" class="border rounded-lg p-2 text-sm"><option value="ALL">All MRs</option>${visibleMRs().map(m => `<option value="${m.id}" ${planMr === m.id ? "selected" : ""}>${esc(m.name)}</option>`).join("")}</select>`;
+const chip = (on, label, click) => `<button onclick="${click}" class="px-3 py-2 rounded-xl text-xs font-bold ${on ? "tab-active" : "bg-slate-100"}">${label}</button>`;
+
+function planRow(p, days) {
+  const manager = isStrategy(p), who = currentUser.role === "MR" ? "" : db.users.find(u => u.id === p.mrId)?.name || "";
+  return `<div class="space-y-1">${who ? `<p class="text-[11px] font-bold text-slate-500">${esc(who)}</p>` : ""}${planCard(p)}
+    <div class="flex flex-wrap gap-2 text-xs">${manager ? '<span class="text-amber-700 font-bold">From manager strategy</span>' : `<select onchange="movePlan('${p.doctorId}','${p.date}',this.value)" class="border rounded-lg p-1"><option value="">Move to day</option>${days.filter(d => d !== p.date).map(d => `<option value="${d}">${nice(d)}</option>`).join("")}</select><button onclick="removePlan('${p.doctorId}','${p.date}')" class="px-3 py-1 rounded-lg bg-rose-100 text-rose-800 font-bold">✕ Remove</button>`}</div></div>`;
+}
+
+function viewPlan() {
+  const t = todayStr();
+  planWeek = planWeek || mondayOf(t);
+  const days = Array.from({ length: 6 }, (_, i) => addDays(planWeek, i));
+  if (!days.includes(planDay)) planDay = days.includes(t) ? t : days[0];
+  const day = planMode === "daily" ? t : planDay;
+  const items = planMode === "history" ? planFor("2000-01-01", addDays(t, -1)).reverse().slice(0, 50) : planFor(day, day);
+  const head = `<div class="card p-3 flex flex-wrap gap-2 items-center">${["daily", "weekly", "history"].map(m => chip(planMode === m, m[0].toUpperCase() + m.slice(1), `planMode='${m}';renderView()`)).join("")}${mrSelect()}</div>`;
+  if (planMode === "history") return head + `<div class="card p-4 space-y-2">${items.map(p => planCard(p)).join("") || '<p class="text-sm text-slate-500">Nothing here yet.</p>'}</div>`;
+
+  let week = "";
+  if (planMode === "weekly") {
+    const all = planFor(planWeek, addDays(planWeek, 6)), ids = new Set(all.map(p => p.doctorId));
+    const missing = planDoctors().filter(d => d.potential === "High" && !ids.has(d.id));
+    const oneMr = currentUser.role === "MR" ? currentUser.id : planMr !== "ALL" ? planMr : "";
+    week = `<div class="card p-3 space-y-2">
+      <div class="flex justify-between items-center gap-2 text-sm"><button onclick="planWeek=addDays(planWeek,-7);renderView()" class="px-3 py-2 rounded-lg bg-slate-100 font-bold">‹</button><b>${nice(days[0])} to ${nice(days[5])}${planWeek === mondayOf(t) ? " (this week)" : ""}</b><button onclick="planWeek=addDays(planWeek,7);renderView()" class="px-3 py-2 rounded-lg bg-slate-100 font-bold">›</button></div>
+      <div class="grid grid-cols-3 md:grid-cols-6 gap-2">${days.map(d => chip(d === planDay, nice(d) + " | " + all.filter(p => p.date === d).length, `planDay='${d}';renderView()`)).join("")}</div>
+      <div class="flex flex-wrap gap-2">${chip(false, "Copy " + dayName(planDay) + " to next " + dayName(planDay), `copyPlan('${planDay}','${planDay}','next ${dayName(planDay)}')`)}${chip(false, "Copy week to next week", `copyPlan('${planWeek}','${addDays(planWeek, 6)}','next week')`)}</div>
+      ${oneMr ? `<label class="flex gap-2 items-center text-sm font-bold"><input type="checkbox" ${repeatOf(oneMr)?.on ? "checked" : ""} onchange="setRepeat('${oneMr}', this.checked)" /> Repeat weekly</label>` : ""}
+      ${missing.length ? `<details class="text-xs text-rose-800"><summary class="font-bold">High potential not planned this week: ${missing.length}</summary>${missing.map(d => esc(d.name)).join(", ")}</details>` : ""}</div>`;
+  }
+  return head + week + `<div class="card p-4 space-y-3"><button onclick="openPick('${day}')" class="w-full py-2.5 rounded-xl bg-teal-700 text-white font-bold text-sm">+ Add doctors for ${nice(day)}</button>${items.map(p => planRow(p, days.includes(day) ? days : Array.from({ length: 6 }, (_, i) => addDays(mondayOf(day), i)))).join("") || '<p class="text-sm text-slate-500">No doctor planned.</p>'}</div>`;
+}
+
+// REVIEW: reach and frequency
+let rvType = "week", rvFrom = null, rvTo = null, rvPick = new Set();
+function rvRange(type, back) {
+  const t = todayStr();
+  if (type === "week") { const m = addDays(mondayOf(t), back ? -7 : 0); [rvFrom, rvTo] = [m, addDays(m, 6)]; }
+  else {
+    const d = new Date(t), y = d.getUTCFullYear(), mo = d.getUTCMonth() - (back ? 1 : 0);
+    [rvFrom, rvTo] = [new Date(Date.UTC(y, mo, 1)), new Date(Date.UTC(y, mo + 1, 0))].map(x => x.toISOString().slice(0, 10));
+  }
+}
+function reviewData(mrIds) {
+  const docs = db.doctors.filter(d => mrIds.includes(d.mrId));
+  // A visit is one doctor on one day; "Not Available" is not a meeting
+  const met = db.calls.filter(c => c.status !== "Not Available"), dates = {}, last = {};
+  met.forEach(c => {
+    if (c.date > (last[c.doctorId] || "") && c.date <= rvTo) last[c.doctorId] = c.date;
+    if (c.date >= rvFrom && c.date <= rvTo) (dates[c.doctorId] = dates[c.doctorId] || new Set()).add(c.date);
+  });
+  const rows = docs.map(d => ({ d, n: dates[d.id]?.size || 0, last: last[d.id] || "" }));
+  const reached = rows.filter(r => r.n).length, visits = rows.reduce((t, r) => t + r.n, 0);
+  const upTo = rvTo < todayStr() ? rvTo : todayStr(), ids = new Set(docs.map(d => d.id));
+  const plan = planItems(rvFrom, upTo).filter(p => ids.has(p.doctorId)), done = plan.filter(p => dates[p.doctorId]?.has(p.date)).length;
+  return { rows, total: docs.length, reached, visits, plan: plan.length, done,
+    reach: docs.length ? Math.round(reached * 100 / docs.length) : 0, freq: reached ? (visits / reached).toFixed(1) : "0",
+    completion: plan.length ? Math.round(done * 100 / plan.length) : null };
+}
+const reviewIds = () => visibleMRs().map(m => m.id).filter(id => planMr === "ALL" || id === planMr);
+function addMissed() {
+  const date = document.getElementById("rvDay").value;
+  if (!rvPick.size) return alert("Tick the doctors first.");
+  const n = [...rvPick].reduce((t, id) => t + putPlan(id, date), 0);
+  rvPick = new Set(); saveDB("Added missed doctors to plan"); renderView();
+  alert(n + " doctors added to " + nice(date) + ".");
+}
+function downloadReview() {
+  if (!window.XLSX) return alert("Excel tool did not load. Connect to the internet and reload the app.");
+  const rows = reviewData(reviewIds()).rows.map(r => ({ MR: db.users.find(u => u.id === r.d.mrId)?.name || "", Doctor: r.d.name, City: r.d.city || "", Potential: r.d.potential || "", Visits: r.n, "Last visit": r.last, Result: r.n === 0 ? "Not met" : r.n === 1 ? "Met once" : "Met 2 or more" }));
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), "Review");
+  XLSX.writeFile(wb, "review_" + rvFrom + "_to_" + rvTo + ".xlsx");
+}
+function viewReview() {
+  if (!rvFrom) rvRange(rvType);
+  const r = reviewData(reviewIds()), next = addDays(mondayOf(todayStr()), 7);
+  const list = (title, rows, tick) => `<details class="card p-4" ${tick ? "open" : ""}><summary class="font-extrabold">${title} (${rows.length})</summary>${rows.map(x => `<label class="flex gap-2 items-center border-t py-2 text-sm">${tick ? `<input type="checkbox" ${rvPick.has(x.d.id) ? "checked" : ""} onchange="this.checked ? rvPick.add('${x.d.id}') : rvPick.delete('${x.d.id}')" />` : ""}<span><b>${esc(x.d.name)}</b> <span class="text-xs text-slate-500">${esc([x.d.city, x.d.potential, currentUser.role === "MR" ? "" : db.users.find(u => u.id === x.d.mrId)?.name].filter(Boolean).join(" • "))} • ${x.n ? x.n + " visit(s)" : "last visit: " + (x.last || "never")}</span></span></label>`).join("")}</details>`;
+  const stat = (label, value, note) => `<div class="card p-4"><div class="text-xs text-slate-500">${label}</div><div class="text-2xl font-extrabold text-teal-700">${value}</div><div class="text-[11px] text-slate-500">${note}</div></div>`;
+  const team = currentUser.role !== "MR" && planMr === "ALL" ? `<div class="card p-4 overflow-x-auto"><h3 class="font-extrabold mb-2">MR comparison</h3><table class="w-full text-xs text-left"><tr><th class="p-1">MR</th><th class="p-1">Reach</th><th class="p-1">Freq.</th><th class="p-1">Plan done</th></tr>${visibleMRs().map(m => { const x = reviewData([m.id]); return `<tr class="border-t"><td class="p-1">${esc(m.name)}</td><td class="p-1">${x.reach}% (${x.reached}/${x.total})</td><td class="p-1">${x.freq}</td><td class="p-1">${x.completion === null ? "-" : x.completion + "%"}</td></tr>`; }).join("")}</table></div>` : "";
+  return `<div class="space-y-4"><div class="card p-3 space-y-2">
+    <div class="flex flex-wrap gap-2 items-center">${chip(rvType === "week", "Weekly review", "rvType='week';rvRange('week');renderView()")}${chip(rvType === "month", "Monthly review", "rvType='month';rvRange('month');renderView()")}${mrSelect()}</div>
+    <div class="flex flex-wrap gap-2">${chip(false, rvType === "week" ? "This week" : "This month", `rvRange('${rvType}');renderView()`)}${chip(false, rvType === "week" ? "Last week" : "Last month", `rvRange('${rvType}',true);renderView()`)}</div>
+    <div class="grid grid-cols-2 gap-2 text-xs font-bold"><label>From<input type="date" value="${rvFrom}" onchange="if(this.value){rvFrom=this.value;if(rvTo<rvFrom)rvTo=rvFrom;renderView()}" class="border rounded-lg p-2 w-full" /></label><label>To<input type="date" value="${rvTo}" onchange="if(this.value){rvTo=this.value;if(rvFrom>rvTo)rvFrom=rvTo;renderView()}" class="border rounded-lg p-2 w-full" /></label></div></div>
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-3">${stat("Reach", r.reach + "%", r.reached + " of " + r.total + " doctors met")}${stat("Frequency", r.freq, r.visits + " visits ÷ " + r.reached + " doctors reached")}${stat("Plan completion", r.completion === null ? "-" : r.completion + "%", r.done + " of " + r.plan + " planned visits up to today")}</div>
+    <div class="card p-3 flex flex-wrap gap-2 items-center text-sm"><select id="rvDay" class="border rounded-lg p-2">${Array.from({ length: 6 }, (_, i) => addDays(next, i)).map(d => `<option value="${d}">${nice(d)}</option>`).join("")}</select><button onclick="addMissed()" class="px-4 py-2 rounded-xl bg-teal-700 text-white font-bold">Add ticked to next week</button><button onclick="downloadReview()" class="px-4 py-2 rounded-xl bg-slate-200 font-bold">Download Excel</button></div>
+    ${team}${list("Not met", r.rows.filter(x => !x.n), true)}${list("Met once", r.rows.filter(x => x.n === 1))}${list("Met 2 or more times", r.rows.filter(x => x.n > 1))}</div>`;
+}
+
 function viewMrHome() {
-  const docs = db.doctors.filter(d=>d.mrId===currentUser.id), calls = db.calls.filter(c=>c.mrId===currentUser.id&&c.date===todayStr()), tasks = db.assignments.filter(a=>a.toId===currentUser.id&&a.status==="PENDING"), plan = db.weeklyPlans.filter(p=>p.mrId===currentUser.id&&p.type!=="call").slice(-1)[0];
+  const docs = db.doctors.filter(d=>d.mrId===currentUser.id), calls = db.calls.filter(c=>c.mrId===currentUser.id&&c.date===todayStr()), tasks = db.assignments.filter(a=>a.toId===currentUser.id&&a.status==="PENDING"), plan = db.weeklyPlans.filter(p=>p.mrId===currentUser.id&&!p.type).slice(-1)[0];
   return todayPanel() + dailyCard() + `<div class="grid grid-cols-2 md:grid-cols-4 gap-4"><div class="card p-4"><div class="text-xs text-slate-500">Doctors</div><div class="text-2xl font-extrabold">${docs.length}</div></div><div class="card p-4"><div class="text-xs text-slate-500">Calls Today</div><div class="text-2xl font-extrabold text-teal-700">${calls.length}</div></div><div class="card p-4"><div class="text-xs text-slate-500">Pending Tasks</div><div class="text-2xl font-extrabold text-amber-600">${tasks.length}</div></div><div class="card p-4"><div class="text-xs text-slate-500">Competitors</div><div class="text-2xl font-extrabold text-indigo-700">${db.competitors.filter(c=>c.mrId===currentUser.id).length}</div></div></div>
   <div class="card p-5 space-y-3"><div class="flex justify-between items-center"><h3 class="font-extrabold text-base">Weekend Compiled Plan</h3></div><pre class="p-4 rounded-xl bg-slate-50 border text-xs whitespace-pre-wrap">${esc(plan?.summary || "Prepared automatically on Saturday.")}</pre></div>`;
 }
@@ -1297,7 +1562,7 @@ const sessionDay = () => new Date().toDateString();
 function readSession() { try { return JSON.parse(localStorage.getItem(SESSION) || "null"); } catch { return null; } }
 function restoreSession() {
   const s = readSession();
-  const user = s && s.day === sessionDay() && db.users.find(u => u.id === s.id);
+  const user = s && s.day === sessionDay() && db.users.find(u => u.id === s.id && u.active !== false);
   if (!user || !localStorage.getItem("rb_verified")) return;
   enterApp(user, s.tab);
   syncToSheet();
