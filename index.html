@@ -434,11 +434,11 @@ function enterApp(found, tab) {
   ensureWeek();
 }
 
-function logout() { localStorage.removeItem("rb_session"); document.getElementById("docModal")?.remove(); document.getElementById("pickModal")?.remove(); closeUser(); closeCall(); logAudit("Logged out"); currentUser = null; document.getElementById("appShell").classList.add("hidden"); document.getElementById("loginScreen").classList.remove("hidden"); }
+function logout() { localStorage.removeItem("rb_session"); document.getElementById("docModal")?.remove(); document.getElementById("pickModal")?.remove(); closeUser(); closeCall(); closeTask(); closeTopic(); editComp = null; logAudit("Logged out"); currentUser = null; document.getElementById("appShell").classList.add("hidden"); document.getElementById("loginScreen").classList.remove("hidden"); }
 
 function tabsForRole(role) {
   if (role === "ADMIN") return [
-    { id: "tree", label: "Tree & Users" },
+    { id: "tree", label: "Tree & Users" }, { id: "topics", label: "Learning Topics" },
     { id: "doctors", label: "Doctors & Filters" },
     { id: "coaching", label: "Learning" },
     { id: "quiz", label: "Quiz Scores" },
@@ -497,7 +497,7 @@ function renderView() {
   const kept = JSON.parse(localStorage.getItem("rb_session") || "null");
   if (kept) localStorage.setItem("rb_session", JSON.stringify({ ...kept, tab: activeTab }));
   const map = {
-    tree: viewTree, doctors: viewDoctors, plan: viewPlan, review: viewReview, coaching: viewCoaching, quiz: viewQuiz,
+    tree: viewTree, topics: viewTopics, doctors: viewDoctors, plan: viewPlan, review: viewReview, coaching: viewCoaching, quiz: viewQuiz,
     feedback: viewFeedback, audit: viewAudit, settings: viewSettings,
     mr_home: viewMrHome, calls: viewCalls, competitors: viewCompetitors, assignments: viewAssignments,
     mgr_home: viewMgrHome, rm_assign: viewRmAssign, history: viewHistory
@@ -793,8 +793,13 @@ const molecule = p => (String(p).match(/\(([A-Za-z-]+)/) || [])[1] || "";
 // Brands entered in the Competitors tab (or already used for a doctor) against this product
 function brandsFor(product) {
   const found = new Map();
-  db.competitors.filter(x => x.ourProduct === product).forEach(x => found.set(x.brandName, x));
-  db.doctors.flatMap(d => d.products || []).filter(l => l.product === product).flatMap(l => l.comps || []).forEach(x => { if (!found.has(x.brand)) found.set(x.brand, x); });
+  const add = (brand, info, mrId) => {
+    if (!brand || !mine(mrId)) return;
+    const x = found.get(brand) || { ...info, by: new Set() };
+    x.by.add(listerName(mrId)); found.set(brand, x);
+  };
+  db.competitors.filter(x => x.ourProduct === product).forEach(x => add(x.brandName, x, x.mrId));
+  db.doctors.forEach(d => (d.products || []).filter(l => l.product === product).forEach(l => (l.comps || []).forEach(x => add(x.brand, x, d.mrId))));
   return found;
 }
 function pickBrand(sel) {
@@ -806,9 +811,10 @@ function pickBrand(sel) {
   box.querySelector(".cpr").value = info?.price || "";
 }
 function compHtml(c = {}, product = "") {
-  const brands = [...brandsFor(product).keys()].filter(Boolean);
+  const listed = brandsFor(product), brands = [...listed.keys()];
+  const by = b => currentUser.role === "MR" || !listed.get(b) ? "" : " (listed by " + [...listed.get(b).by].join(", ") + ")";
   if (c.brand && !brands.includes(c.brand)) brands.push(c.brand);
-  const pick = brands.length ? `<select class="border rounded-lg p-2 w-full" onchange="pickBrand(this)"><option value="">Select competitor brand</option>${brands.map(b => `<option value="${esc(b)}" ${b === c.brand ? "selected" : ""}>${esc(b)}</option>`).join("")}<option value="__other">Other brand (type it)</option></select>` : "";
+  const pick = brands.length ? `<select class="border rounded-lg p-2 w-full" onchange="pickBrand(this)"><option value="">Select competitor brand</option>${brands.map(b => `<option value="${esc(b)}" ${b === c.brand ? "selected" : ""}>${esc(b + by(b))}</option>`).join("")}<option value="__other">Other brand (type it)</option></select>` : "";
   return `<div class="comp border rounded-lg p-2 space-y-2 bg-white">
     ${pick}${brands.length ? inp("cb", c.brand, "Type brand name", "text", 'list="brandList"').replace('class="', 'class="hidden ') : inp("cb", c.brand, "Competitor brand", "text", 'list="brandList"')}${inp("cc", c.company, "Company", "text", 'list="companyList"')}
     <div class="grid grid-cols-2 gap-2">${inp("cpr", c.price, "Offer price")}${inp("cpc", c.pct, "% of prescriptions", "number", 'max="100" step="any"')}</div>
@@ -849,13 +855,13 @@ function openDoctor(id) {
   if (!lines) lines = (d.ourProducts || []).map(p => ({ product: p, ours: true })).concat(d.compBrand ? [{ product: d.p1 || "", comps: [{ brand: d.compBrand, packs: d.compPacksMonthly }] }] : []);
   const names = [...new Set([...db.settings.products, ...lines.map(l => l.product)].filter(Boolean))];
   const saved = n => { const l = lines.find(x => x.product === n); return l && { ...l, priority: l.priority || (d.p1 === n && !lines.some(x => x.priority) ? 1 : "") }; };
-  const all = db.doctors.flatMap(x => (x.products || []).flatMap(l => l.comps || []));
+  const all = db.doctors.filter(x => mine(x.mrId)).flatMap(x => (x.products || []).flatMap(l => l.comps || []));
   const options = v => [...new Set(v.filter(Boolean))].map(x => `<option value="${esc(x)}"></option>`).join("");
   document.getElementById("docModal")?.remove();
   document.body.insertAdjacentHTML("beforeend", `<div id="docModal" class="fixed inset-0 modal-bg z-50 overflow-y-auto p-3"><form onsubmit="storeDoctor(event,'${d.id || ""}')" class="bg-white rounded-2xl max-w-xl mx-auto p-5 space-y-2 text-sm">
     <h3 class="font-extrabold text-lg">${d.id ? "Edit doctor" : "Add doctor"}</h3>
-    <datalist id="brandList">${options([...db.competitors.map(c => c.brandName), ...all.map(c => c.brand)])}</datalist><datalist id="companyList">${options([...db.competitors.map(c => c.company), ...all.map(c => c.company)])}</datalist>
-    ${DOC_FIELDS.map(([k, label]) => `<input id="df_${k}" ${k === "name" ? "required" : ""} value="${esc(d[k] || "")}" placeholder="${label}" class="${BOX}" />`).join("")}
+    <datalist id="brandList">${options([...db.competitors.filter(c => mine(c.mrId)).map(c => c.brandName), ...all.map(c => c.brand)])}</datalist><datalist id="companyList">${options([...db.competitors.filter(c => mine(c.mrId)).map(c => c.company), ...all.map(c => c.company)])}</datalist>
+    ${DOC_FIELDS.map(([k, label]) => `<input id="df_${k}" ${k === "name" ? "required" : ""} ${k === "specialty" ? 'autocomplete="off" onfocus="suggestSpecialty(this)" oninput="suggestSpecialty(this)"' : ""} value="${esc(d[k] || "")}" placeholder="${label}" class="${BOX}" />${k === "specialty" ? '<div id="spList" class="hidden max-h-48 overflow-y-auto border rounded-lg bg-white"></div>' : ""}`).join("")}
     <select id="df_potential" class="${BOX}"><option value="">Potential not set</option>${["High","Medium","Low"].map(v => `<option ${d.potential === v ? "selected" : ""}>${v}</option>`).join("")}</select>
     <h4 class="font-bold pt-2">Tick products</h4>
     <div id="plines" class="space-y-2">${names.map(n => lineHtml(n, saved(n), names.length)).join("")}</div>
@@ -950,22 +956,86 @@ function importExcel(e) {
 }
 
 // COACHING (CACHED ONCE/DAY)
+// DOCTOR CALL SCRIPT: built from the doctor's profile, 3 a day, saved for reading again
+const SCRIPT_LIMIT = 3;
+const myScripts = () => Object.entries(db.guides || {}).filter(([k]) => k.startsWith("script_" + currentUser.id + "_") && k.endsWith("_" + todayStr())).map(x => x[1]).sort((a, b) => b.at - a.at);
+function scriptCard() {
+  const docs = db.doctors.filter(d => visibleMRs().some(m => m.id === d.mrId)).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  const made = myScripts(), left = Math.max(0, SCRIPT_LIMIT - made.length);
+  const sel = (id, list) => `<select id="${id}" class="border rounded-lg p-2 w-full">${list}</select>`;
+  return `<div class="card p-5 space-y-2 text-sm"><h3 class="font-extrabold">Doctor call script</h3>
+    ${sel("scD", '<option value="">Select doctor</option>' + docs.map(d => `<option value="${d.id}">${esc([d.name, d.specialty, d.city].filter(Boolean).join(" • "))}</option>`).join(""))}
+    ${sel("scP", '<option value="">Product: best for this doctor</option>' + db.settings.products.map(p => `<option>${esc(p)}</option>`).join(""))}
+    ${sel("scT", ["30 seconds", "60 seconds", "2 minutes", "3 minutes", "5 minutes"].map((t, i) => `<option ${i === 1 ? "selected" : ""}>${t}</option>`).join(""))}
+    <button id="scBtn" onclick="makeScript()" ${left ? "" : "disabled"} class="px-4 py-2 rounded-xl font-bold ${left ? "bg-teal-700 text-white" : "bg-slate-200"}">${left ? "Make script (" + left + " left today)" : "Today's 3 scripts are used"}</button>
+    <p id="scOut" class="text-rose-700"></p>
+    ${made.map((x, i) => `<details class="border rounded-lg p-2" ${i ? "" : "open"}><summary class="font-bold">${esc(x.title)}</summary><div class="whitespace-pre-wrap mt-1">${esc(x.text)}</div></details>`).join("")}</div>`;
+}
+let scripting = false;
+async function makeScript() {
+  const val = id => document.getElementById(id).value, id = val("scD"), product = val("scP"), time = val("scT");
+  const d = db.doctors.find(x => x.id === id), out = document.getElementById("scOut");
+  if (!d) return alert("Select a doctor first.");
+  if (scripting) return;
+  scripting = true; out.textContent = "Writing...";
+  try {
+    await syncToSheet(); // count scripts made on another phone too
+    if (myScripts().length >= SCRIPT_LIMIT) throw new Error("Today's 3 scripts are already used.");
+    const calls = db.calls.filter(c => c.doctorId === id).slice(-3).map(c => ({ date: c.date, product: c.product, status: c.status, notes: c.notes }));
+    const text = await callGemini(`Write a short ${time} doctor call script for a pharma rep, fitted to this doctor. ${product ? "Product: " + product + "." : "Choose the best product for this doctor and say why in one line."} Include opening, one probing question, key message with its reference, answer to the likely objection, and a closing commitment. Never invent studies, figures or references. Doctor: ${JSON.stringify({ specialty: d.specialty, potential: d.potential, disease: d.disease, products: d.products, priority: d.p1, profile: d.profile })}. Recent calls: ${JSON.stringify(calls)}.`, 1500);
+    if (!text) throw new Error("No answer. Try again.");
+    (db.guides = db.guides || {})["script_" + currentUser.id + "_" + uid("s") + "_" + todayStr()] = { title: d.name + " • " + (product || "best product") + " • " + time, text, at: Date.now() };
+    saveDB("Made call script"); scripting = false; renderView();
+  } catch (e) { out.textContent = e.message; scripting = false; }
+}
+
+// MY NOTES: private to each person, kept on this phone only (not synced, no AI)
+const NOTE_LIMIT = 50;
+const noteStore = () => "rb_mynotes_" + currentUser.id;
+function myNoteList() {
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem(noteStore())) || []; } catch {}
+  // Topics saved earlier through the sheet move to this phone once
+  const old = db.weeklyPlans.filter(p => p.type === "saved" && p.mrId === currentUser.id);
+  if (old.length) {
+    list = [...list, ...old.map(o => ({ id: o.id, date: o.date, title: o.title, text: o.text, links: o.links }))];
+    if (keepNotes(list)) { db.weeklyPlans = db.weeklyPlans.filter(p => !old.includes(p)); setTimeout(() => saveDB("Moved saved topics to this phone"), 0); }
+  }
+  return list;
+}
+function keepNotes(list) {
+  try { localStorage.setItem(noteStore(), JSON.stringify(list)); return true; }
+  catch { alert("Could not save the note. The phone storage may be full."); return false; }
+}
+function addMyNote(title, text, links = []) {
+  const list = myNoteList();
+  if (list.some(n => n.title === title && n.text === text)) return alert("Already in your notes.");
+  if (list.length >= NOTE_LIMIT) return alert("You have " + NOTE_LIMIT + " notes. Remove one to add more.");
+  if (keepNotes([{ id: uid("note"), date: todayStr(), title, text, links }, ...list])) renderView();
+}
+function saveLesson(who, i) {
+  const x = todaySubs(who)[i], a = savedAnswers(who);
+  if (a) addMyNote(who === "mr" ? x.p + " • " + x.h : x.h, a.parts[i], a.links);
+}
+function saveTrial() {
+  const t = todayTrial();
+  if (t) addMyNote("Trial: " + t.title, [t.product, t.adv && "Our advantage: " + t.adv, t.design, t.disease, t.purpose, t.arms, t.results, t.safety, t.ref, /denosumab/i.test(t.product || "") && ORIG].filter(Boolean).join("\n"));
+}
+function removeNote(id) {
+  if (!confirm("Remove this note?")) return;
+  keepNotes(myNoteList().filter(n => n.id !== id)); renderView();
+}
+function savedCard() {
+  const list = myNoteList();
+  return `<div class="card p-5 space-y-2 text-sm mt-4"><h3 class="font-extrabold">My notes (${list.length}/${NOTE_LIMIT})</h3><p class="text-[11px] text-slate-500">Private, on this phone only.</p>${list.map(n => `<details class="border rounded-lg p-2"><summary class="font-bold">${esc(n.title)} <span class="text-[11px] text-slate-500">${esc(n.date)}</span></summary><div class="whitespace-pre-wrap mt-1">${esc(n.text)}</div>${(n.links || []).map(x => `<a class="block underline text-teal-700" target="_blank" rel="noopener" href="${esc(x.uri)}">${esc(x.title || "Source")}</a>`).join("")}<button onclick="removeNote('${n.id}')" class="mt-2 px-3 py-1.5 rounded-lg bg-rose-100 text-rose-800 font-bold text-xs">Remove</button></details>`).join("") || '<p class="text-slate-500">Tap + on any topic to keep it here.</p>'}</div>`;
+}
+
 let learnView = null;
 function viewCoaching() {
-  const who = currentUser.role === "MR" ? "mr" : learnView || audience();
-  const pick = currentUser.role === "MR" ? "" : `<div class="flex gap-2 mb-3">${[["rm", "Manager learning"], ["mr", "MR learning"]].map(([k, label]) => `<button onclick="learnView='${k}';renderView()" class="px-4 py-2 rounded-xl text-xs font-bold ${who === k ? "tab-active" : "bg-slate-100"}">${label}</button>`).join("")}</div>`;
-  if (audience() === "rm") return pick + dailyCard(who);
-  const sel = (id, list) => `<select id="${id}" class="border rounded-lg p-2 w-full">${list}</select>`;
-  const prods = db.settings.products.map(p => `<option>${esc(p)}</option>`).join("");
-  const mine = myNotes();
-  return pick + dailyCard(who) + `<div class="card p-5 space-y-2 text-sm"><h3 class="font-extrabold">Doctor call script</h3>${sel("scP", prods)}${sel("scT", ["30 seconds", "60 seconds", "2 minutes", "3 minutes", "5 minutes"].map((t, i) => `<option ${i === 1 ? "selected" : ""}>${t}</option>`).join(""))}
-    <button onclick="makeScript()" class="px-4 py-2 rounded-xl bg-teal-700 text-white font-bold">Make script</button><div id="scOut" class="whitespace-pre-wrap"></div></div>
-  <div class="card p-5 space-y-2 text-sm"><h3 class="font-extrabold">My notes (private, saved on this device)</h3>
-    <textarea id="ntText" rows="3" class="border rounded-lg p-2 w-full" placeholder="Type or paste a note"></textarea>
-    ${sel("ntP", '<option value="">Product: AI decides</option>' + prods)}${sel("ntT", '<option value="">Topic: AI decides</option>' + TOPICS.map((t, i) => `<option value="${i}">${t[0]}</option>`).join(""))}
-    <button onclick="addNote()" class="px-4 py-2 rounded-xl bg-emerald-600 text-white font-bold">+ Add note</button>
-    <h4 class="font-bold pt-2">Show products</h4>
-    ${db.settings.products.map(p => `<details class="border rounded-lg p-2"><summary class="font-bold">${esc(p)}</summary>${TOPICS.map((t, i) => `<div class="mt-2"><b class="text-teal-900">${i + 1}. ${t[0]}</b><p class="text-xs text-slate-500">${t[1]}</p>${mine.filter(n => n.p === p && n.t === i).map(n => `<p class="p-2 mt-1 rounded bg-slate-50 border whitespace-pre-wrap">${esc(n.x)} <button onclick="delNote('${n.id}')" class="text-rose-700 font-bold">Remove</button></p>`).join("")}</div>`).join("")}</details>`).join("")}</div>`;
+  const mr = currentUser.role === "MR", who = mr ? "mr" : learnView || audience();
+  const pick = mr ? "" : `<div class="flex gap-2 mb-3">${[["rm", "Manager learning"], ["mr", "MR learning"]].map(([k, label]) => `<button onclick="learnView='${k}';renderView()" class="px-4 py-2 rounded-xl text-xs font-bold ${who === k ? "tab-active" : "bg-slate-100"}">${label}</button>`).join("")}</div>`;
+  const tools = audience() === "mr" ? `<div class="mt-4">${scriptCard()}</div>` : "";
+  return pick + dailyCard(who) + tools + savedCard();
 }
 const SUBS = [
   ["Epidemiology & disease burden","Anatomy & pathophysiology","Etiology & risk factors","Clinical presentation & diagnosis","Current standard of care & guidelines","Unmet medical needs"],
@@ -1022,8 +1092,145 @@ function linesFor(day) {
   return total ? Array.from({ length: PER_DAY }, (_, i) => { const n = day * PER_DAY + i; return deck(Math.floor(n / total))[n % total]; }) : [];
 }
 const RM_SUBS = ["Coaching an MR during a joint field visit","Teaching MRs to ask probing questions","Communication and active listening","Handling price objections","Gaining and following up commitment","Call opening and closing","Pre-call planning and post-call review","Using clinical guidelines and trial data honestly","Setting targets and reviewing monthly packs","Giving feedback and motivating an MR"];
-const todaySubs = (who = audience()) => who === "mr" ? linesFor(dayNumber()) : Array.from({ length: 5 }, (_, i) => ({ h: RM_SUBS[(dayNumber() * 5 + i + 1000000) % RM_SUBS.length] }));
-const answerKey = (who = audience()) => "learn_" + who + db.settings.products.length + "_" + todayStr();
+// TRIAL CARDS (checked against published summaries) and TOPICS managed by Admin
+const ORIG = "Data: originator denosumab.";
+const R = "Rexeva 60mg (Denosumab PFS)", X = "Denosu 120mg (Denosumab)";
+const ADV = {
+  tr_freedom: "Fewer fractures than placebo: vertebral 68%, hip 40% lower",
+  tr_stopeck: "Superior to zoledronic acid: first skeletal event risk 18% lower",
+  tr_decide: "Greater hip bone density gain than alendronate: 3.5% vs 2.6% (not fracture data)",
+  tr_fizazi: "Superior to zoledronic acid: first skeletal event 3.6 months later",
+  tr_henry: "Non-inferior to zoledronic acid, given as a skin injection",
+  tr_raje: "Non-inferior efficacy, less kidney toxicity (10% vs 17%). Progression-free survival 46.1 vs 35.4 months (exploratory only)"
+};
+const tr = (id, product, title, design, disease, purpose, arms, results, safety, ref) => ({ id, group: "trial", product, title, design, disease, purpose, arms, results, safety, ref, adv: ADV[id] });
+const TRIALS = [
+  tr("tr_freedom", R, "FREEDOM", "Phase 3, randomised, double-blind, placebo-controlled, 3 years", "Postmenopausal osteoporosis", "Does denosumab 60 mg prevent fractures?", "7,868 women: denosumab 60 mg every 6 months vs placebo", "Denosumab vs placebo\nNew vertebral fracture: 2.3% vs 7.2% (68% lower)\nHip fracture: 0.7% vs 1.2% (40% lower)\nNon-vertebral fracture: 6.5% vs 8.0% (20% lower)", "Eczema more common.", "Cummings SR et al. N Engl J Med 2009;361:756-765"),
+  tr("tr_stopeck", X, "Stopeck (breast cancer)", "Landmark Phase 3, randomised, double-blind", "Advanced breast cancer with bone metastases", "Delay skeletal events (fracture, bone radiation or surgery, cord compression) vs zoledronic acid", "2,046 patients: denosumab 120 mg SC (1,026) vs zoledronic acid 4 mg IV (1,020), every 4 weeks", "Denosumab vs zoledronic acid\nHad a skeletal event: 30.7% vs 36.5%\nFirst event risk: 18% lower (HR 0.82)\nFirst and repeat events: 23% lower\nMedian time to event: not reached vs 26.4 months", "Low calcium; jaw osteonecrosis 2.0%.", "Stopeck AT et al. J Clin Oncol 2010;28:5132-5139"),
+  tr("tr_decide", R, "DECIDE", "Phase 3, randomised, double-blind, double-dummy, 12 months", "Postmenopausal women with low bone density", "Compare bone density gain with alendronate", "1,189 women: denosumab 60 mg every 6 months (594) vs alendronate 70 mg weekly (595)", "Denosumab vs alendronate\nTotal hip BMD gain: 3.5% vs 2.6% (P<0.0001)\nDistal third radius: 1.1% vs 0.6%", "Serious adverse events 5.7% vs 6.3%.", "Brown JP et al. J Bone Miner Res 2009"),
+  tr("tr_fizazi", X, "Fizazi (prostate cancer)", "Phase 3, randomised, double-blind", "Castration-resistant prostate cancer with bone metastases", "Delay skeletal events vs zoledronic acid", "1,904 men randomised: denosumab 120 mg (950 analysed) vs zoledronic acid 4 mg (951), every 4 weeks", "Denosumab vs zoledronic acid\nMedian time to first event: 20.7 vs 17.1 months (HR 0.82)\nHad a skeletal event: 36% vs 41%", "Low calcium 13%; jaw osteonecrosis 2%.", "Fizazi K et al. Lancet 2011;377:813-822"),
+  tr("tr_henry", X, "Henry (other solid tumours, myeloma)", "Phase 3, randomised, double-blind, non-inferiority", "Bone metastases from solid tumours (not breast or prostate) or multiple myeloma", "Show denosumab is not worse than zoledronic acid", "1,776 patients: denosumab 120 mg vs zoledronic acid 4 mg, every 4 weeks", "Denosumab vs zoledronic acid\nMedian time to first event: 20.6 vs 16.3 months\nFirst event risk: 16% lower (HR 0.84), non-inferior", "Low calcium; jaw osteonecrosis.", "Henry DH et al. J Clin Oncol 2011;29:1125-1132"),
+  tr("tr_raje", X, "Raje (multiple myeloma)", "Phase 3, randomised, double-blind, double-dummy, non-inferiority", "Newly diagnosed multiple myeloma", "Prevent skeletal events vs zoledronic acid", "1,718 patients: denosumab (859) vs zoledronic acid (859)", "Denosumab vs zoledronic acid\nSkeletal events: non-inferior\nKidney toxicity: 10% vs 17%\nLow calcium: 17% vs 12%\nJaw osteonecrosis: 4% vs 3%", "Low calcium 17%; jaw osteonecrosis 4%.", "Raje N et al. Lancet Oncol 2018;19:370-381")
+];
+const TRIAL_FIELDS = [["title","Trial or registry name"],["product","Product"],["design","Design (Phase, randomised, blinded...)"],["disease","Disease"],["purpose","Purpose"],["arms","Patients and arms"],["adv","Our advantage"],["results","Results (one line each, with percentages)"],["safety","Safety"],["ref","Reference"]];
+const records = type => db.weeklyPlans.filter(p => p.type === type);
+const hiddenKey = key => records("hide").some(h => h.id === "hide_" + key && h.on);
+// Built-in trials, replaced or extended by Admin's cards
+function allTrials() {
+  const saved = records("topic").filter(t => t.group === "trial");
+  return [...TRIALS.map(t => saved.find(s => s.id === t.id) || t), ...saved.filter(s => !TRIALS.some(t => t.id === s.id))];
+}
+function allTopics(group) {
+  if (group === "trial") return allTrials().map(t => ({ ...t, key: t.id }));
+  const built = group === "mr" ? SUBS.flatMap((list, t) => list.map(h => ({ key: "mr:" + h, title: h, t }))) : RM_SUBS.map(h => ({ key: "rm:" + h, title: h }));
+  return [...built, ...records("topic").filter(t => t.group === group).map(t => ({ ...t, key: t.id }))];
+}
+// A topic set for the day wins over one set for the week
+function pinned(group) {
+  const pin = (scope, date) => records("pin").find(p => p.group === group && p.scope === scope && p.date === date && p.ref);
+  const found = pin("day", todayStr()) || pin("week", workWeek().week);
+  return found && allTopics(group).find(t => t.key === found.ref && !hiddenKey(t.key));
+}
+function todayTrial() {
+  const list = allTrials().filter(t => !hiddenKey(t.id));
+  const n = dayNumber() * 6 + workWeek().index;
+  return pinned("trial") || list[((n % list.length) + list.length) % list.length];
+}
+const pct = text => esc(text).replace(/(\d+(\.\d+)?%)/g, '<b class="text-base text-teal-800">$1</b>');
+function trialCard(t) {
+  if (!t) return "";
+  const line = (label, value) => value ? `<p><b>${label}:</b> ${esc(value)}</p>` : "";
+  return `<div class="rounded-xl border border-amber-300 bg-amber-50 p-3 space-y-1 text-xs"><p class="font-bold text-amber-800">${esc(t.product || "")}</p><h4 class="font-extrabold text-sm">${esc(t.title)}</h4>
+    ${t.adv ? `<div class="rounded-lg bg-emerald-100 border border-emerald-300 p-2 font-bold text-emerald-900">Our advantage: ${pct(t.adv)}</div>` : ""}
+    ${line("Design", t.design)}${line("Disease", t.disease)}${line("Purpose", t.purpose)}${line("Patients", t.arms)}
+    <div class="whitespace-pre-wrap font-bold bg-white rounded-lg p-2">${pct(t.results || "")}</div>${line("Safety", t.safety)}${line("Reference", t.ref)}
+    ${/denosumab/i.test(t.product || "") ? `<p class="text-[10px] text-slate-500">${ORIG}</p>` : ""}</div>`;
+}
+
+// ADMIN PANEL
+let topicGroup = "trial";
+function viewTopics() {
+  if (currentUser.role !== "ADMIN") return "";
+  const pins = records("pin").filter(p => p.group === topicGroup && p.ref);
+  const isPin = (key, scope) => pins.some(p => p.ref === key && p.scope === scope && p.date === (scope === "day" ? todayStr() : workWeek().week));
+  const btn = (label, click, on) => `<button onclick="${click}" class="px-3 py-1.5 rounded-lg text-xs font-bold ${on ? "tab-active" : "bg-slate-100"}">${label}</button>`;
+  const list = allTopics(topicGroup);
+  return `<div class="card p-4 space-y-3 text-sm"><h3 class="font-extrabold">Learning Topics (Admin only)</h3>
+    <div class="flex flex-wrap gap-2">${[["trial","Trials"],["mr","MR topics"],["rm","Manager topics"]].map(([k, l]) => btn(l, `topicGroup='${k}';renderView()`, topicGroup === k)).join("")}${btn("+ Add", "editTopic()")}</div>
+    <p class="text-xs text-slate-500">"Today" and "This week" override the normal order. Tap again to undo.</p>
+    ${list.map((t, i) => `<div class="border rounded-lg p-2 ${hiddenKey(t.key) ? "opacity-50" : ""}"><b>${esc(t.title)}</b> <span class="text-[11px] text-slate-500">${esc(t.product || "")}${hiddenKey(t.key) ? " • hidden" : ""}</span>
+      <div class="flex flex-wrap gap-2 mt-1">${btn("Today", `pinTopic(${i},'day')`, isPin(t.key, "day"))}${btn("This week", `pinTopic(${i},'week')`, isPin(t.key, "week"))}${btn("Edit", `editTopic(${i})`)}${btn(hiddenKey(t.key) ? "Restore" : "Hide", `hideTopic(${i})`)}</div></div>`).join("")}</div>`;
+}
+function putRecord(rec) {
+  const old = db.weeklyPlans.find(p => p.id === rec.id);
+  if (old) Object.assign(old, rec); else db.weeklyPlans.push(rec);
+}
+function pinTopic(i, scope) {
+  if (currentUser.role !== "ADMIN") return;
+  const key = allTopics(topicGroup)[i].key, id = "pin_" + scope + "_" + topicGroup, date = scope === "day" ? todayStr() : workWeek().week;
+  const old = db.weeklyPlans.find(p => p.id === id);
+  putRecord({ id, type: "pin", mrId: "", group: topicGroup, scope, date, ref: old && old.ref === key && old.date === date ? "" : key });
+  saveDB("Set learning topic"); renderView();
+}
+function hideTopic(i) {
+  if (currentUser.role !== "ADMIN") return;
+  const key = allTopics(topicGroup)[i].key;
+  putRecord({ id: "hide_" + key, type: "hide", mrId: "", on: !hiddenKey(key) });
+  saveDB("Changed learning topics"); renderView();
+}
+const closeTopic = () => document.getElementById("topicModal")?.remove();
+let editing = null;
+function editTopic(i) {
+  if (currentUser.role !== "ADMIN") return;
+  editing = i === undefined ? null : allTopics(topicGroup)[i];
+  const e = editing || {}, box = "border rounded-lg p-2 w-full";
+  const fields = topicGroup === "trial" ? TRIAL_FIELDS : [["title","Topic"], ...(topicGroup === "mr" ? [["product","Product (blank = all, in turn)"]] : [])];
+  closeTopic();
+  document.body.insertAdjacentHTML("beforeend", `<div id="topicModal" class="fixed inset-0 modal-bg z-50 overflow-y-auto p-3"><form onsubmit="saveTopic(event)" class="bg-white rounded-2xl max-w-md mx-auto p-4 space-y-2 text-sm"><h3 class="font-extrabold">${editing ? "Edit" : "Add"}</h3>
+    ${fields.map(([k, label]) => `<label class="block text-xs font-bold">${label}<${k === "results" ? "textarea rows='5'" : "input"} id="tp_${k}" ${k === "title" || k === "ref" ? "required" : ""} class="${box}" ${k === "results" ? ">" + esc(e[k] || "") + "</textarea>" : `value="${esc(e[k] || "")}" />`}</label>`).join("")}
+    <div id="tpPreview"></div>
+    <div class="flex gap-2">${topicGroup === "trial" ? `<button type="button" onclick="document.getElementById('tpPreview').innerHTML=trialCard(readTopic())" class="px-3 rounded-xl bg-sky-100 font-bold">Preview</button>` : ""}<button class="flex-1 py-2.5 rounded-xl bg-teal-700 text-white font-bold">Save</button><button type="button" onclick="closeTopic()" class="px-3 rounded-xl bg-slate-100 font-bold">Cancel</button></div></form></div>`);
+}
+function readTopic() {
+  const out = {};
+  document.querySelectorAll("#topicModal [id^=tp_]").forEach(el => out[el.id.slice(3)] = el.value.trim());
+  return out;
+}
+function saveTopic(e) {
+  e.preventDefault();
+  if (currentUser.role !== "ADMIN") return;
+  const data = readTopic();
+  // Editing a built-in MR or manager topic hides the old wording and adds the new one
+  const builtIn = editing && topicGroup !== "trial" && editing.key.includes(":");
+  if (builtIn) putRecord({ id: "hide_" + editing.key, type: "hide", mrId: "", on: true });
+  putRecord({ ...data, id: editing && !builtIn ? editing.key : uid("topic"), type: "topic", mrId: "", group: topicGroup, t: editing?.t ?? 0 });
+  closeTopic(); saveDB("Saved learning topic"); renderView();
+}
+// The five topics AI answers today, after Admin's changes
+function dailySubs(who) {
+  let list;
+  if (who === "mr") {
+    const prods = db.settings.products, day = dayNumber();
+    const extra = records("topic").filter(t => t.group === "mr" && !hiddenKey(t.id)).map((t, i) => ({ p: t.product || prods[(day + i) % prods.length], t: 0, h: t.title }));
+    const base = linesFor(day).filter(x => !hiddenKey("mr:" + x.h));
+    // Admin's own topics take one place a day, in turn
+    list = [...(extra.length ? [extra[((day % extra.length) + extra.length) % extra.length]] : []), ...base].slice(0, 5);
+  } else {
+    const pool = allTopics("rm").filter(t => !hiddenKey(t.key));
+    list = Array.from({ length: Math.min(5, pool.length) }, (_, i) => ({ h: pool[(((dayNumber() * 5 + i) % pool.length) + pool.length) % pool.length].title }));
+  }
+  const pin = pinned(who);
+  if (pin) {
+    const prods = db.settings.products;
+    list = [{ p: pin.product || prods[0], t: pin.t || 0, h: pin.title }, ...list.filter(x => x.h !== pin.title)].slice(0, 5);
+  }
+  return list;
+}
+// Changes to today's topics ask AI again; unchanged topics reuse the saved answers
+const subsMark = who => [...dailySubs(who).map(x => (x.p || "") + x.h).join("|")].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 1000003, 7);
+
+const todaySubs = (who = audience()) => dailySubs(who);
+const answerKey = (who = audience()) => "learn_" + who + subsMark(who) + "_" + todayStr();
 const savedAnswers = (who = audience()) => db.guides?.[answerKey(who)] || null;
 // A failure is remembered for the day, so a refresh does not ask AI again
 const failKey = who => "rb_fail_" + answerKey(who);
@@ -1053,13 +1260,6 @@ function noteLine(i) {
   const x = todaySubs("mr")[i];
   saveNote(x.p, x.t, x.h + ": " + savedAnswers("mr").parts[i]); renderView();
 }
-async function makeScript() {
-  const p = document.getElementById("scP").value, time = document.getElementById("scT").value, out = document.getElementById("scOut");
-  out.textContent = "Writing...";
-  try { out.textContent = await callGemini(`Write a ${time} doctor call script for a pharma rep on ${p}. Include a probing question, trust building, confident delivery, a listening cue, value addition, one update or change in therapy (local or international) naming its reference, and a closing commitment. Never invent studies, figures or references; if unsure, say so.`, 1500); }
-  catch (e) { out.textContent = e.message; }
-}
-
 // QUIZ (MAX 10)
 function sheetHtml(r) {
   return r.sheet ? `<details><summary class="font-bold">Answer sheet</summary>${r.sheet.map((a, i) => `<div class="p-2 border-t"><b>${i + 1}. ${esc(a.q)}</b><br>Chosen: ${esc(a.chosen)} ${a.chosen === a.correct ? "✓" : "✗<br>Correct: " + esc(a.correct)}</div>`).join("")}</details>` : '<span class="text-slate-400">No answer sheet saved</span>';
@@ -1224,23 +1424,88 @@ function viewCalls() {
   </div>`;
 }
 
+// SPECIALTIES: the most used ones are suggested first
+const SPECIALTIES = ["Rheumatologist","Orthopedic Surgeon","Dermatologist","Gastroenterologist","Hepatologist","Nephrologist","Endocrinologist","Oncologist","Hematologist","General Physician","Internal Medicine","Family Medicine","Pulmonologist","Cardiologist","Cardiac Surgeon","Neurologist","Neurosurgeon","Psychiatrist","Pediatrician","Pediatric Rheumatologist","Neonatologist","Gynecologist / Obstetrician","Urologist","General Surgeon","Plastic Surgeon","Vascular Surgeon","Thoracic Surgeon","Colorectal Surgeon","Spine Surgeon","Ophthalmologist","ENT Specialist","Dentist","Anesthesiologist","Pain Specialist","Physiatrist (Rehabilitation)","Physiotherapist","Radiologist","Radiation Oncologist","Pathologist","Infectious Disease","Immunologist / Allergist","Geriatrician","Diabetologist","Emergency Medicine","Critical Care","Transplant Surgeon","Sports Medicine","Nuclear Medicine","Public Health","Nutritionist"];
+function suggestSpecialty(input) {
+  const box = document.getElementById("spList"), q = input.value.trim().toLowerCase();
+  const used = {};
+  db.doctors.forEach(d => { const s = txt(d.specialty); if (s) used[s] = (used[s] || 0) + 1; });
+  const list = [...new Set([...SPECIALTIES, ...Object.keys(used)])].filter(s => s.toLowerCase().includes(q) && s.toLowerCase() !== q)
+    .sort((a, b) => (used[b] || 0) - (used[a] || 0) || (!!q && b.toLowerCase().startsWith(q)) - (!!q && a.toLowerCase().startsWith(q)) || a.localeCompare(b));
+  box.innerHTML = list.map(s => `<button type="button" onclick="pickSpecialty(this)" data-v="${esc(s)}" class="w-full text-left px-3 py-2 border-b">${esc(s)}${used[s] ? ` <span class="text-[10px] text-teal-700 font-bold">used ${used[s]}</span>` : ""}</button>`).join("");
+  box.classList.toggle("hidden", !list.length);
+}
+function pickSpecialty(button) {
+  document.getElementById("df_specialty").value = button.dataset.v;
+  document.getElementById("spList").classList.add("hidden");
+}
+
+// COMPETITORS: an MR works with their own list; managers see the team's lists with names
+const teamIds = () => new Set([currentUser.id, ...visibleMRs().map(m => m.id), ...db.users.filter(u => currentUser.role === "ADMIN" || u.parentId === currentUser.id).map(u => u.id)]);
+const mine = mrId => currentUser.role === "MR" ? mrId === currentUser.id : currentUser.role === "ADMIN" || teamIds().has(mrId);
+const listerName = id => db.users.find(u => u.id === id)?.name || "Unknown";
+let editComp = null;
+function startEditComp(id) { editComp = id; renderView(); window.scrollTo(0, 0); }
+function removeComp(id) {
+  const c = db.competitors.find(x => x.id === id);
+  if (!c || !mine(c.mrId) || !confirm("Remove competitor " + c.brandName + "?")) return;
+  db.competitors = db.competitors.filter(x => x.id !== id);
+  if (editComp === id) editComp = null;
+  saveDB("Removed competitor"); renderView();
+}
 function viewCompetitors() {
-  const list = currentUser.role === "MR" ? db.competitors.filter(c=>c.mrId===currentUser.id) : db.competitors;
+  const list = db.competitors.filter(c => mine(c.mrId));
+  const e = list.find(c => c.id === editComp) || {};
+  const input = (id, key, label, required) => `<input id="${id}" ${required ? "required" : ""} value="${esc(e[key] || "")}" placeholder="${label}" class="w-full border rounded-lg p-2" />`;
   return `<div class="grid lg:grid-cols-3 gap-6">
-    <form onsubmit="addComp(event)" class="card p-5 space-y-2 text-xs h-fit"><h3 class="font-extrabold text-sm">Add Competitor</h3>
-      <select id="cpProd" class="w-full border rounded-lg p-2">${db.settings.products.map(p=>`<option>${esc(p)}</option>`).join("")}</select>
-      <input id="cpBrand" required placeholder="Brand Name" class="w-full border rounded-lg p-2" />
-      <input id="cpCo" placeholder="Company" class="w-full border rounded-lg p-2" />
-      <input id="cpPrice" placeholder="Price Strategy" class="w-full border rounded-lg p-2" />
-      <input id="cpPos" placeholder="Positive Aspects" class="w-full border rounded-lg p-2" />
-      <input id="cpNeg" placeholder="Negative Aspects" class="w-full border rounded-lg p-2" />
-      <input id="cpDist" placeholder="Distribution" class="w-full border rounded-lg p-2" />
-      <button class="w-full py-2 rounded-xl bg-indigo-700 text-white font-bold">Save</button>
+    <form onsubmit="addComp(event)" class="card p-5 space-y-2 text-xs h-fit"><h3 class="font-extrabold text-sm">${e.id ? "Edit Competitor" : "Add Competitor"}</h3>
+      <select id="cpProd" class="w-full border rounded-lg p-2">${[...new Set([...db.settings.products, e.ourProduct].filter(Boolean))].map(p => `<option ${p === e.ourProduct ? "selected" : ""}>${esc(p)}</option>`).join("")}</select>
+      ${input("cpBrand", "brandName", "Brand Name", true)}${input("cpCo", "company", "Company")}${input("cpPrice", "price", "Price Strategy")}${input("cpPos", "positive", "Positive Aspects")}${input("cpNeg", "negative", "Negative Aspects")}${input("cpDist", "distribution", "Distribution")}
+      <button class="w-full py-2 rounded-xl bg-indigo-700 text-white font-bold">${e.id ? "Save changes" : "Save"}</button>
+      ${e.id ? `<button type="button" onclick="editComp=null;renderView()" class="w-full py-2 rounded-xl bg-slate-200 font-bold">Cancel</button>` : ""}
     </form>
-    <div class="lg:col-span-2 card p-5 space-y-2.5">${list.map(c=>`<div class="p-3 rounded-xl border bg-slate-50 text-xs"><b>${esc(c.brandName)}</b> (${esc(c.company||"-")}) <span class="badge bg-teal-100 text-teal-900 ml-1">${esc(c.ourProduct)}</span><p class="mt-1">Price: ${esc(c.price||"-")} | Dist: ${esc(c.distribution||"-")}</p><p class="text-emerald-700">+: ${esc(c.positive||"-")}</p><p class="text-rose-700">-: ${esc(c.negative||"-")}</p></div>`).join("")||"<p class='text-sm text-slate-500'>No competitors logged.</p>"}</div>
+    <div class="lg:col-span-2 card p-5 space-y-2.5">${list.map(c => `<div class="p-3 rounded-xl border bg-slate-50 text-xs"><b>${esc(c.brandName)}</b> (${esc(c.company || "-")}) <span class="badge bg-teal-100 text-teal-900 ml-1">${esc(c.ourProduct)}</span>${currentUser.role === "MR" ? "" : `<p class="mt-1 font-bold text-indigo-800">Listed by: ${esc(listerName(c.mrId))}</p>`}<p class="mt-1">Price: ${esc(c.price || "-")} | Dist: ${esc(c.distribution || "-")}</p><p class="text-emerald-700">+: ${esc(c.positive || "-")}</p><p class="text-rose-700">-: ${esc(c.negative || "-")}</p><div class="flex gap-2 mt-2"><button onclick="startEditComp('${c.id}')" class="px-3 py-1.5 rounded-lg bg-sky-100 text-sky-900 font-bold">Edit</button><button onclick="removeComp('${c.id}')" class="px-3 py-1.5 rounded-lg bg-rose-100 text-rose-800 font-bold">Remove</button></div></div>`).join("") || "<p class='text-sm text-slate-500'>No competitors logged.</p>"}</div>
   </div>`;
 }
-function addComp(e) { e.preventDefault(); db.competitors.push({ id: uid("cp"), mrId: currentUser.id, ourProduct: document.getElementById("cpProd").value, brandName: document.getElementById("cpBrand").value.trim(), company: document.getElementById("cpCo").value.trim(), price: document.getElementById("cpPrice").value.trim(), positive: document.getElementById("cpPos").value.trim(), negative: document.getElementById("cpNeg").value.trim(), distribution: document.getElementById("cpDist").value.trim() }); saveDB("Added competitor"); renderView(); }
+function addComp(e) {
+  e.preventDefault();
+  const val = id => document.getElementById(id).value.trim();
+  const data = { ourProduct: val("cpProd"), brandName: val("cpBrand"), company: val("cpCo"), price: val("cpPrice"), positive: val("cpPos"), negative: val("cpNeg"), distribution: val("cpDist") };
+  const old = db.competitors.find(c => c.id === editComp);
+  if (old && mine(old.mrId)) Object.assign(old, data); // stays under the person who listed it
+  else db.competitors.push({ id: uid("cp"), mrId: currentUser.id, ...data });
+  editComp = null;
+  saveDB(old ? "Edited competitor" : "Added competitor"); renderView();
+}
+
+// ASSIGNMENTS: edit or remove
+const closeTask = () => document.getElementById("taskModal")?.remove();
+function editTask(id) {
+  const a = db.assignments.find(x => x.id === id);
+  if (!a || currentUser.role === "MR" || !visibleMRs().some(m => m.id === a.toId)) return;
+  closeTask();
+  const box = "border rounded-lg p-2 w-full";
+  document.body.insertAdjacentHTML("beforeend", `<div id="taskModal" class="fixed inset-0 modal-bg z-50 overflow-y-auto p-3"><form onsubmit="saveTask(event,'${id}')" class="bg-white rounded-2xl max-w-md mx-auto p-4 space-y-2 text-sm"><h3 class="font-extrabold">Edit assignment</h3>
+    <select id="etMr" class="${box}">${visibleMRs().map(m => `<option value="${m.id}" ${m.id === a.toId ? "selected" : ""}>${esc(m.name)}</option>`).join("")}</select>
+    <input id="etDate" type="date" required value="${esc(a.date)}" class="${box}" />
+    <input id="etTitle" required value="${esc(a.title)}" class="${box}" />
+    <textarea id="etDet" rows="4" class="${box}">${esc(a.details || "")}</textarea>
+    <select id="etStatus" class="${box}">${[...new Set(["PENDING","DONE","POSTPONED","DECLINED", a.status])].map(s => `<option ${s === a.status ? "selected" : ""}>${s}</option>`).join("")}</select>
+    <div class="flex gap-2"><button class="flex-1 py-2.5 rounded-xl bg-teal-700 text-white font-bold">Save</button><button type="button" onclick="closeTask()" class="px-4 rounded-xl bg-slate-100 font-bold">Cancel</button></div></form></div>`);
+}
+function saveTask(e, id) {
+  e.preventDefault();
+  const a = db.assignments.find(x => x.id === id), val = k => document.getElementById(k).value.trim();
+  // A strategy linked to a doctor stays with that doctor's MR
+  if (a) Object.assign(a, { toId: a.doctorId ? a.toId : val("etMr"), date: val("etDate"), title: val("etTitle"), details: val("etDet"), status: val("etStatus") });
+  closeTask(); saveDB("Edited assignment"); renderView();
+}
+function removeTask(id) {
+  const a = db.assignments.find(x => x.id === id);
+  if (!a || currentUser.role === "MR" || !confirm("Remove the assignment '" + a.title + "'?")) return;
+  db.assignments = db.assignments.filter(x => x.id !== id);
+  saveDB("Removed assignment"); renderView();
+}
 
 function viewAssignments() {
   const items = db.assignments.filter(a => a.toId === currentUser.id && a.type === assignSub).reverse();
@@ -1315,9 +1580,9 @@ function viewRmAssign() {
       <textarea id="rmDet" rows="3" placeholder="Details" class="w-full border rounded-lg p-2"></textarea>
       <button class="w-full py-2 rounded-xl bg-teal-700 text-white font-bold">Assign</button>
     </form>
-    <div class="lg:col-span-2 card p-5"><h3 class="font-extrabold text-base mb-3">Monday Meeting Review Panel</h3>
-      <table class="w-full text-xs text-left"><thead class="bg-slate-100"><tr><th class="p-2">MR</th><th class="p-2">Date</th><th class="p-2">Task</th><th class="p-2">Status</th></tr></thead><tbody>
-      ${rows.map(a=>{const m=db.users.find(u=>u.id===a.toId);return`<tr class="border-t"><td class="p-2 font-semibold">${esc(m?.name||"")}</td><td class="p-2">${esc(a.date)}</td><td class="p-2"><b>${esc(a.title)}</b></td><td class="p-2 font-bold">${esc(a.status)}</td></tr>`;}).join("")||`<tr><td colspan="4" class="p-4 text-center text-slate-500">No assignments.</td></tr>`}
+    <div class="lg:col-span-2 card p-5 overflow-x-auto"><h3 class="font-extrabold text-base mb-3">Monday Meeting Review Panel</h3>
+      <table class="w-full text-xs text-left"><thead class="bg-slate-100"><tr><th class="p-2">MR</th><th class="p-2">Date</th><th class="p-2">Task</th><th class="p-2">Status</th><th class="p-2"></th></tr></thead><tbody>
+      ${rows.map(a=>{const m=db.users.find(u=>u.id===a.toId);return`<tr class="border-t"><td class="p-2 font-semibold">${esc(m?.name||"")}</td><td class="p-2">${esc(a.date)}</td><td class="p-2"><b>${esc(a.title)}</b></td><td class="p-2 font-bold">${esc(a.status)}</td><td class="p-2 whitespace-nowrap"><button onclick="editTask('${a.id}')" class="px-2 py-1 rounded bg-sky-100 text-sky-900 font-bold">Edit</button> <button onclick="removeTask('${a.id}')" class="px-2 py-1 rounded bg-rose-100 text-rose-800 font-bold">Remove</button></td></tr>`;}).join("")||`<tr><td colspan="5" class="p-4 text-center text-slate-500">No assignments.</td></tr>`}
       </tbody></table></div>
   </div>`;
 }
@@ -1372,7 +1637,8 @@ function dailyCard(who = audience(), compact = false) {
   const a = savedAnswers(who), failed = !a && failReason(who), wait = failed ? "Could not get this answer. Reason: " + failed : "Searching for the answer...";
   return `<div class="card p-5 space-y-3 text-sm">${head}
     ${failed ? `<button onclick="retryLearning('${who}')" class="px-4 py-2 rounded-xl bg-teal-700 text-white font-bold">Try again</button>` : ""}
-    ${todaySubs(who).map((x, i) => `<${box} class="border-t py-2"><${title}>${mr ? `<p class="text-[11px] font-bold text-teal-700">${esc(x.p)} • ${TOPICS[x.t][0]}</p>` : ""}<b class="text-teal-800">${x.h}</b> ${a && mr ? `<button onclick="noteLine(${i})" class="px-2 rounded bg-emerald-100 font-bold" title="Add to notes">+</button>` : ""}</${title}><div class="whitespace-pre-wrap">${esc(a ? a.parts[i] : wait)}</div></div></${box}>`).join("")}
+    ${todaySubs(who).map((x, i) => `<${box} class="border-t py-2"><${title}>${mr ? `<p class="text-[11px] font-bold text-teal-700">${esc(x.p)} • ${TOPICS[x.t][0]}</p>` : ""}<b class="text-teal-800">${x.h}</b> ${a ? `<button onclick="event.preventDefault();saveLesson('${who}',${i})" title="Add to my notes" class="px-2 rounded bg-emerald-100 text-emerald-900 font-bold">+</button>` : ""}</${title}><div class="whitespace-pre-wrap">${esc(a ? a.parts[i] : wait)}</div></div></${box}>`).join("")}
+    ${mr ? `<${box} class="border-t py-2"><${title} class="font-bold text-amber-800">Trial of the day: ${esc(todayTrial()?.title || "none")} ${todayTrial() ? `<button onclick="event.preventDefault();saveTrial()" title="Add to my notes" class="px-2 rounded bg-emerald-100 text-emerald-900 font-bold">+</button>` : ""}</${title}>${trialCard(todayTrial())}</${box}>` : ""}
     ${a ? `<p class="font-bold">${a.links.length ? "Sources" : "No sources returned. Check before use."}</p>${a.links.map(l => `<a class="block underline text-teal-700" target="_blank" rel="noopener" href="${esc(l.uri)}">${esc(l.title || "Source")}</a>`).join("")}` : ""}</div>`;
 }
 
