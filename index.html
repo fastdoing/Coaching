@@ -29,6 +29,7 @@
       input, select, textarea { font-size: 16px !important; min-width: 0; }
       #appShell button { min-height: 40px; }
     }
+    summary > p { display: inline; }
   </style>
 </head>
 <body class="min-h-screen">
@@ -421,7 +422,7 @@ function enterApp(found, tab) {
   ensureWeek();
 }
 
-function logout() { localStorage.removeItem("rb_session"); document.getElementById("docModal")?.remove(); document.getElementById("pickModal")?.remove(); closeUser(); logAudit("Logged out"); currentUser = null; document.getElementById("appShell").classList.add("hidden"); document.getElementById("loginScreen").classList.remove("hidden"); }
+function logout() { localStorage.removeItem("rb_session"); document.getElementById("docModal")?.remove(); document.getElementById("pickModal")?.remove(); closeUser(); closeCall(); logAudit("Logged out"); currentUser = null; document.getElementById("appShell").classList.add("hidden"); document.getElementById("loginScreen").classList.remove("hidden"); }
 
 function tabsForRole(role) {
   if (role === "ADMIN") return [
@@ -1100,47 +1101,82 @@ function submitQuiz(e) {
 }
 
 // CALLS, COMPETITORS, ASSIGNMENTS, FEEDBACK, AUDIT, SETTINGS
-function callItem() {
-  return `<div class="citem border rounded-xl p-2 space-y-2"><select class="cp w-full border rounded-lg p-2">${db.settings.products.map(p => `<option>${esc(p)}</option>`).join("")}</select><input class="cm w-full border rounded-lg p-2" placeholder="Commitment for this product" />
-    <button type="button" onclick="if (document.querySelectorAll('.citem').length > 1) this.parentElement.remove()" class="text-rose-700 text-xs font-bold">Remove</button></div>`;
+// QUICK CALL LOG: one form for the dashboard, Call Plan and Call Logger
+const STATUSES_CALL = [["Commitment Given","Commitment"],["Question / Objection","Objection"],["Just Said Yes","Said yes"],["No Time - 30s Pitch","No time (30s)"],["Limited Time - 60s Pitch","Short (60s)"],["Not Available","Not available"]];
+let qc = null;
+const closeCall = () => document.getElementById("callModal")?.remove();
+const doctorProducts = d => [...new Set([...(d.products || []).map(l => l.product), ...(d.ourProducts || []), d.p1].filter(Boolean))];
+const lastCall = id => db.calls.filter(c => c.doctorId === id && c.items?.length).at(-1);
+
+function openCall(id) {
+  const d = db.doctors.find(x => x.id === id);
+  if (!d || d.mrId !== currentUser.id) return;
+  qc = { id, status: "Commitment Given", items: {}, all: !doctorProducts(d).length, why: "Doctor on leave", reason: "", notes: "" };
+  closeCall();
+  document.body.insertAdjacentHTML("beforeend", `<div id="callModal" class="fixed inset-0 modal-bg z-50 overflow-y-auto p-3"><div id="callBox" class="bg-white rounded-2xl max-w-md mx-auto p-4 space-y-3 text-sm"></div></div>`);
+  drawCall();
 }
-function toggleAway() {
-  const $ = id => document.getElementById(id), away = $("cStatus").value === "Not Available", notDone = away && $("cWhy").value === "Call not done";
-  $("cAway").classList.toggle("hidden", !away);
-  ["cItems", "cAdd", "cNotes"].forEach(i => $(i).classList.toggle("hidden", away));
-  $("cReason").classList.toggle("hidden", !notDone);
-  $("cReason").required = notDone;
-  $("cNotes").required = !away;
+// Everything typed is kept in qc, so redrawing never loses it
+function drawCall() {
+  const d = db.doctors.find(x => x.id === qc.id), own = doctorProducts(d), away = qc.status === "Not Available";
+  const list = qc.all ? [...new Set([...own, ...db.settings.products])] : own;
+  const btn = (on, label, click) => `<button type="button" onclick="${click}" class="px-3 py-2 rounded-xl text-xs font-bold ${on ? "tab-active" : "bg-slate-100"}">${esc(label)}</button>`;
+  document.getElementById("callBox").innerHTML = `<h3 class="font-extrabold">${esc(d.name)}</h3>
+    <div class="flex flex-wrap gap-2">${STATUSES_CALL.map(([v, label], i) => btn(qc.status === v, label, `qc.status=STATUSES_CALL[${i}][0];drawCall()`)).join("")}</div>
+    ${away ? `<div class="flex gap-2">${["Doctor on leave", "Call not done"].map(w => btn(qc.why === w, w, `qc.why='${w}';drawCall()`)).join("")}</div>
+      ${qc.why === "Call not done" ? `<input value="${esc(qc.reason)}" oninput="qc.reason=this.value" placeholder="Reason" class="border rounded-lg p-2 w-full" />` : ""}`
+    : `${lastCall(qc.id) ? `<button type="button" onclick="sameAsLast()" class="w-full py-2 rounded-xl bg-emerald-100 font-bold">Same as last call</button>` : ""}
+      <p class="text-xs font-bold">Products discussed</p>
+      <div class="flex flex-wrap gap-2">${list.map(p => btn(p in qc.items, p, `tapProduct(${db.settings.products.indexOf(p)}, ${own.indexOf(p)})`)).join("")}${qc.all ? "" : btn(false, "+ More", "qc.all=true;drawCall()")}</div>
+      ${Object.keys(qc.items).map((p, i) => `<label class="block text-xs font-bold">Commitment: ${esc(p)}<input value="${esc(qc.items[p])}" oninput="qc.items[Object.keys(qc.items)[${i}]]=this.value" class="border rounded-lg p-2 w-full" /></label>`).join("")}
+      <textarea rows="2" oninput="qc.notes=this.value" placeholder="Discussion (optional)" class="border rounded-lg p-2 w-full">${esc(qc.notes)}</textarea>`}
+    <div class="flex gap-2"><button type="button" onclick="saveCall()" class="flex-1 py-2.5 rounded-xl bg-teal-700 text-white font-bold">Save</button><button type="button" onclick="closeCall()" class="px-4 rounded-xl bg-slate-100 font-bold">Cancel</button></div>`;
+}
+function tapProduct(all, own) {
+  const d = db.doctors.find(x => x.id === qc.id), p = all >= 0 ? db.settings.products[all] : doctorProducts(d)[own];
+  if (p in qc.items) delete qc.items[p]; else qc.items[p] = "";
+  drawCall();
+}
+function sameAsLast() {
+  qc.items = Object.fromEntries(lastCall(qc.id).items.map(i => [i.product, i.commitment || ""]));
+  qc.all = true; drawCall();
+}
+function saveCall() {
+  const d = db.doctors.find(x => x.id === qc.id), away = qc.status === "Not Available";
+  const items = away ? [] : Object.entries(qc.items).map(([product, commitment]) => ({ product, commitment: commitment.trim() }));
+  if (!away && !items.length) return alert("Tap at least one product.");
+  if (away && qc.why === "Call not done" && !qc.reason.trim()) return alert("Write the reason.");
+  const notes = away ? qc.why + (qc.why === "Call not done" ? ": " + qc.reason.trim() : "")
+    : [qc.notes.trim(), ...items.filter(i => i.commitment).map(i => "Commitment " + i.product + ": " + i.commitment)].filter(Boolean).join("\n");
+  db.calls.push({ id: uid("call"), mrId: currentUser.id, doctorId: d.id, doctorName: d.name || "Doctor", date: todayStr(), product: items.map(i => i.product).join(", "), items, status: qc.status, notes, nextPlan: "" });
+  closeCall(); saveDB("Logged call"); renderView();
+}
+
+// CALL LOGGER: search a doctor, or tap one from today's plan
+function findDoctor(q) {
+  q = q.trim().toLowerCase();
+  let shown = 0;
+  document.querySelectorAll("#viewRoot .found").forEach(el => {
+    const hit = q && el.dataset.text.includes(q) && shown < 20;
+    el.classList.toggle("hidden", !hit); if (hit) shown++;
+  });
+  document.getElementById("noDoctor").classList.toggle("hidden", !q || shown > 0);
 }
 function viewCalls() {
   const docs = db.doctors.filter(d => d.mrId === currentUser.id);
   const calls = db.calls.filter(c => c.mrId === currentUser.id).slice(-20).reverse();
-  return `<div class="grid lg:grid-cols-2 gap-6">
-    <form onsubmit="logCall(event)" class="card p-5 space-y-3 text-sm">
-      <h3 class="font-extrabold text-base">Daily Call Logger</h3>
-      <select id="cDr" required class="w-full border rounded-xl p-2"><option value="">Select Doctor</option>${docs.map(d=>`<option value="${d.id}">${esc(d.name)}</option>`).join("")}</select>
-      <div id="cItems" class="space-y-2">${callItem()}</div>
-      <button type="button" id="cAdd" onclick="document.getElementById('cItems').insertAdjacentHTML('beforeend', callItem())" class="w-full py-2 rounded-xl bg-emerald-100 font-bold">+ Add product</button>
-      <select id="cStatus" onchange="toggleAway()" class="w-full border rounded-xl p-2"><option>Commitment Given</option><option>Question / Objection</option><option>Just Said Yes</option><option>No Time - 30s Pitch</option><option>Limited Time - 60s Pitch</option><option>Not Available</option></select>
-      <div id="cAway" class="hidden space-y-2"><select id="cWhy" onchange="toggleAway()" class="w-full border rounded-xl p-2"><option>Doctor on leave</option><option>Call not done</option></select><input id="cReason" placeholder="Reason" class="hidden w-full border rounded-xl p-2" /></div>
-      <textarea id="cNotes" rows="3" required placeholder="Discussion, objective, competitor mentioned..." class="w-full border rounded-xl p-2"></textarea>
-      <button class="w-full py-2.5 rounded-xl bg-teal-700 text-white font-bold">Save & Align Next Call</button>
-    </form>
-    <div class="card p-5 space-y-2.5 max-h-[520px] overflow-y-auto"><h3 class="font-extrabold text-base">Call History</h3>${calls.map(c=>`<div class="p-3 rounded-xl border bg-slate-50 text-xs"><b>${esc(c.doctorName)}</b> • ${esc(c.product)} <span class="float-right text-slate-400">${esc(c.date)}</span><div class="text-slate-600 mt-1">${esc(c.notes)}</div>${c.nextPlan?`<div class="mt-1.5 p-2 rounded bg-teal-50 text-teal-900"><b>Next Plan:</b> ${esc(c.nextPlan)}</div>`:""}</div>`).join("")||"<p class='text-sm text-slate-500'>No calls yet.</p>"}</div>
+  const today = planItems(todayStr(), todayStr()).map(p => docs.find(d => d.id === p.doctorId)).filter(Boolean);
+  const done = id => calls.some(c => c.doctorId === id && c.date === todayStr());
+  return `<div class="grid lg:grid-cols-2 gap-4">
+    <div class="card p-4 space-y-3 text-sm">
+      <h3 class="font-extrabold text-base">Log a call</h3>
+      ${today.length ? `<div class="flex flex-wrap gap-2">${today.map(d => `<button onclick="openCall('${d.id}')" class="px-3 py-2 rounded-xl text-xs font-bold ${done(d.id) ? "bg-emerald-100" : "bg-slate-100"}">${done(d.id) ? "✓ " : ""}${esc(d.name)}</button>`).join("")}</div>` : ""}
+      <input type="search" oninput="findDoctor(this.value)" placeholder="Search doctor: name, city or specialty" class="border rounded-xl p-2 w-full" />
+      <div class="space-y-1">${docs.map(d => `<button onclick="openCall('${d.id}')" class="found hidden w-full text-left border rounded-lg p-2" data-text="${esc([d.name, d.city, d.specialty].filter(Boolean).join(" ").toLowerCase())}"><b>${esc(d.name)}</b> <span class="text-xs text-slate-500">${esc([d.city, d.specialty].filter(Boolean).join(" • "))}</span></button>`).join("")}</div>
+      <p id="noDoctor" class="hidden text-slate-500">No doctor found.</p>
+    </div>
+    <div class="card p-4 space-y-2 max-h-[520px] overflow-y-auto"><h3 class="font-extrabold text-base">Call History</h3>${calls.map(c => `<div class="p-3 rounded-xl border bg-slate-50 text-xs"><b>${esc(c.doctorName)}</b> • ${esc(c.product || c.status)} <span class="float-right text-slate-400">${esc(c.date)}</span><div class="text-slate-600 mt-1 whitespace-pre-wrap">${esc(c.notes)}</div></div>`).join("") || "<p class='text-sm text-slate-500'>No calls yet.</p>"}</div>
   </div>`;
-}
-async function logCall(e) {
-  e.preventDefault();
-  const dr = db.doctors.find(d => d.id === document.getElementById("cDr").value);
-  const val = i => document.getElementById(i).value.trim();
-  const status = val("cStatus"), away = status === "Not Available";
-  const items = away ? [] : [...document.querySelectorAll(".citem")].map(el => ({ product: el.querySelector(".cp").value, commitment: el.querySelector(".cm").value.trim() }));
-  if (new Set(items.map(i => i.product)).size < items.length) return alert("The same product is added twice.");
-  const prod = items.map(i => i.product).join(", ");
-  const why = val("cWhy"), notes = away ? why + (why === "Call not done" ? ": " + val("cReason") : "") : [val("cNotes"), ...items.filter(i => i.commitment).map(i => "Commitment " + i.product + ": " + i.commitment)].join("\n");
-  const nextPlan = ""; // saving a call uses no AI
-  db.calls.push({ id: uid("call"), mrId: currentUser.id, doctorId: dr?.id, doctorName: dr?.name||"Doctor", date: todayStr(), product: prod, items, status, notes, nextPlan });
-  saveDB("Logged call"); renderView();
 }
 
 function viewCompetitors() {
@@ -1283,14 +1319,15 @@ const DAYS = ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
 const audience = () => ["MR","ADMIN"].includes(currentUser.role) ? "mr" : "rm";
 function ensureWeek() {} // daily answers replace the old weekly instruction lines
 const numbered = lines => lines.map((l, i) => (i + 1) + ". " + String(l).replace(/^\s*\d+[.)]\s*/, "")).join("\n");
-function dailyCard(who = audience()) {
+function dailyCard(who = audience(), compact = false) {
+  const [box, title] = compact ? ["details", "summary"] : ["div", "div"];
   const { index } = workWeek(), mr = who === "mr";
   const head = `<div><h3 class="font-extrabold text-base text-teal-900">Daily Learning: ${DAYS[index]}</h3><p class="text-[11px] text-slate-500">AI-written. Check medical facts and references before telling a doctor.</p></div>`;
   setTimeout(() => fillAnswers(who), 0);
   const a = savedAnswers(who), failed = !a && failReason(who), wait = failed ? "Could not get this answer. Reason: " + failed : "Searching for the answer...";
   return `<div class="card p-5 space-y-3 text-sm">${head}
     ${failed ? `<button onclick="retryLearning('${who}')" class="px-4 py-2 rounded-xl bg-teal-700 text-white font-bold">Try again</button>` : ""}
-    ${todaySubs(who).map((x, i) => `<div class="border-t py-2">${mr ? `<p class="text-[11px] font-bold text-teal-700">${esc(x.p)} • ${TOPICS[x.t][0]}</p>` : ""}<b class="text-teal-800">${x.h}</b> ${a && mr ? `<button onclick="noteLine(${i})" class="px-2 rounded bg-emerald-100 font-bold" title="Add to notes">+</button>` : ""}<div class="whitespace-pre-wrap">${esc(a ? a.parts[i] : wait)}</div></div>`).join("")}
+    ${todaySubs(who).map((x, i) => `<${box} class="border-t py-2"><${title}>${mr ? `<p class="text-[11px] font-bold text-teal-700">${esc(x.p)} • ${TOPICS[x.t][0]}</p>` : ""}<b class="text-teal-800">${x.h}</b> ${a && mr ? `<button onclick="noteLine(${i})" class="px-2 rounded bg-emerald-100 font-bold" title="Add to notes">+</button>` : ""}</${title}><div class="whitespace-pre-wrap">${esc(a ? a.parts[i] : wait)}</div></div></${box}>`).join("")}
     ${a ? `<p class="font-bold">${a.links.length ? "Sources" : "No sources returned. Check before use."}</p>${a.links.map(l => `<a class="block underline text-teal-700" target="_blank" rel="noopener" href="${esc(l.uri)}">${esc(l.title || "Source")}</a>`).join("")}` : ""}</div>`;
 }
 
@@ -1316,6 +1353,7 @@ function planCard(p, short) {
   const key = d.id + p.date, today = p.date === todayStr(), ready = today && db.guides?.[key]?.text;
   return `<div class="plan border rounded-xl p-3 text-xs space-y-1"><b>${esc(d.name)}</b> • ${esc(p.date)} ${done ? "• Done" : ""}<div>Action: ${esc(short ? five(action) : action.slice(0, 120))}</div>
     <div class="text-slate-500">${short ? "History: " + esc(last ? five(last.status + " " + last.product) : "none") : "Last call: " + (last ? esc(last.date + " " + last.product + ": " + last.status) : "none")}</div>
+    ${today && currentUser.role === "MR" && d.mrId === currentUser.id ? `<button onclick="openCall('${d.id}')" class="px-3 py-1 rounded bg-slate-800 text-white font-bold">${done ? "Log again" : "Log call"}</button>` : ""}
     ${today ? `${ready ? "" : `<select class="len border rounded p-1">${["30 seconds", "60 seconds", "2 minutes", "3 minutes", "5 minutes"].map((t, i) => `<option ${i === 1 ? "selected" : ""}>${t}</option>`).join("")}</select>`}
     <button onclick="planDetail(this,'${esc(d.id)}','${esc(p.date)}')" class="px-3 py-1 rounded bg-teal-700 text-white font-bold">${ready ? "Show call guide" : "Call guide"}</button><div class="det whitespace-pre-wrap"></div>` : ""}</div>`;
 }
@@ -1567,10 +1605,15 @@ function viewReview() {
     ${team}${list("Not met", r.rows.filter(x => !x.n), true)}${list("Met once", r.rows.filter(x => x.n === 1))}${list("Met 2 or more times", r.rows.filter(x => x.n > 1))}</div>`;
 }
 
+const counters = list => `<div class="grid grid-cols-4 gap-2">${list.map(([label, value]) => `<div class="card p-2 text-center"><div class="text-lg font-extrabold text-teal-700">${value}</div><div class="text-[10px] text-slate-500 leading-tight">${label}</div></div>`).join("")}</div>`;
+function planDone() {
+  const items = planItems(todayStr(), todayStr());
+  return items.filter(p => db.calls.some(c => c.doctorId === p.doctorId && c.date === p.date && c.status !== "Not Available")).length + "/" + items.length;
+}
 function viewMrHome() {
   const docs = db.doctors.filter(d=>d.mrId===currentUser.id), calls = db.calls.filter(c=>c.mrId===currentUser.id&&c.date===todayStr()), tasks = db.assignments.filter(a=>a.toId===currentUser.id&&a.status==="PENDING"), plan = db.weeklyPlans.filter(p=>p.mrId===currentUser.id&&!p.type).slice(-1)[0];
-  return todayPanel() + dailyCard() + `<div class="grid grid-cols-2 md:grid-cols-4 gap-4"><div class="card p-4"><div class="text-xs text-slate-500">Doctors</div><div class="text-2xl font-extrabold">${docs.length}</div></div><div class="card p-4"><div class="text-xs text-slate-500">Calls Today</div><div class="text-2xl font-extrabold text-teal-700">${calls.length}</div></div><div class="card p-4"><div class="text-xs text-slate-500">Pending Tasks</div><div class="text-2xl font-extrabold text-amber-600">${tasks.length}</div></div><div class="card p-4"><div class="text-xs text-slate-500">Competitors</div><div class="text-2xl font-extrabold text-indigo-700">${db.competitors.filter(c=>c.mrId===currentUser.id).length}</div></div></div>
-  <div class="card p-5 space-y-3"><div class="flex justify-between items-center"><h3 class="font-extrabold text-base">Weekend Compiled Plan</h3></div><pre class="p-4 rounded-xl bg-slate-50 border text-xs whitespace-pre-wrap">${esc(plan?.summary || "Prepared automatically on Saturday.")}</pre></div>`;
+  return counters([["Today's plan done", planDone()], ["Calls today", calls.length], ["Pending tasks", tasks.length], ["Doctors", docs.length]]) + todayPanel() + dailyCard("mr", true) +
+    `<details class="card p-4"><summary class="font-extrabold">Weekly plan summary</summary><pre class="mt-2 text-xs whitespace-pre-wrap">${esc(plan?.summary || "Prepared automatically on Saturday.")}</pre></details>`;
 }
 let planBusy = false, planTried = 0;
 async function genPlan() {
@@ -1590,7 +1633,7 @@ setInterval(() => genPlan().catch(() => { planBusy = false; }), 60000);
 
 function viewMgrHome() {
   const mrs = visibleMRs(), ids = mrs.map(m=>m.id);
-  return todayPanel() + dailyCard() + `<div class="grid grid-cols-2 md:grid-cols-4 gap-4"><div class="card p-4"><div class="text-xs text-slate-500">MRs</div><div class="text-2xl font-extrabold">${mrs.length}</div></div><div class="card p-4"><div class="text-xs text-slate-500">Calls Today</div><div class="text-2xl font-extrabold text-teal-700">${db.calls.filter(c=>ids.includes(c.mrId)&&c.date===todayStr()).length}</div></div><div class="card p-4"><div class="text-xs text-slate-500">Doctors</div><div class="text-2xl font-extrabold">${db.doctors.filter(d=>ids.includes(d.mrId)).length}</div></div><div class="card p-4"><div class="text-xs text-slate-500">Pending Tasks</div><div class="text-2xl font-extrabold text-amber-600">${db.assignments.filter(a=>ids.includes(a.toId)&&a.status==="PENDING").length}</div></div></div>`;
+  return counters([["MRs", mrs.length], ["Calls today", db.calls.filter(c => ids.includes(c.mrId) && c.date === todayStr()).length], ["Pending tasks", db.assignments.filter(a => ids.includes(a.toId) && a.status === "PENDING").length], ["Doctors", db.doctors.filter(d => ids.includes(d.mrId)).length]]) + todayPanel() + dailyCard(audience(), true);
 }
 
 function viewHistory() {
