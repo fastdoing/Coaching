@@ -1375,6 +1375,54 @@ function copyPlan(from, to, label) {
   alert(n + " visits copied to " + label + ". Visits already there were not added twice.");
 }
 
+// Weeks are numbered inside each month (1 to 6) and start again at 1 in a new month
+const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+function monthWeeks(month) { // month = "YYYY-MM"
+  const weeks = [];
+  for (let d = month + "-01"; d.startsWith(month); d = addDays(d, 1)) {
+    if (new Date(d).getUTCDay() === 0) continue;
+    const monday = mondayOf(d);
+    if (weeks.at(-1)?.monday !== monday) weeks.push({ monday, no: weeks.length + 1, days: [] });
+    weeks.at(-1).days.push(d);
+  }
+  return weeks;
+}
+const weekName = days => [...new Set(days.map(d => d.slice(0, 7)))].map(m => MONTHS[m.slice(5) - 1] + " Week " + monthWeeks(m).find(w => w.days.some(d => days.includes(d))).no).join(" / ");
+let pasteMonth = null;
+const weekSource = () => planFor(planWeek, addDays(planWeek, 5)).filter(p => !isStrategy(p));
+function openCopy(month) {
+  if (!weekSource().length) return alert("This week has no planned visits to copy. Manager strategy visits are not copied.");
+  const t = todayStr(), first = new Date(t.slice(0, 7) + "-01");
+  const months = [0, 1, 2].map(i => new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + i, 1)).toISOString().slice(0, 7));
+  pasteMonth = month || months[0];
+  const rows = monthWeeks(pasteMonth).map(w => {
+    const open = w.monday !== planWeek && w.days.some(d => d >= t), count = planFor(w.days[0], w.days.at(-1)).length;
+    return `<label class="flex gap-2 items-center border rounded-lg p-2 ${open ? "" : "opacity-50"}"><input type="checkbox" class="pw" value="${w.no}" ${open ? "" : "disabled"} /><span><b>Week ${w.no}</b> <span class="text-xs text-slate-500">${nice(w.days[0])} to ${nice(w.days.at(-1))} • ${count} visits${w.monday === planWeek ? " • copying this week" : ""}</span></span></label>`;
+  }).join("");
+  document.getElementById("pickModal")?.remove();
+  document.body.insertAdjacentHTML("beforeend", `<div id="pickModal" class="fixed inset-0 modal-bg z-50 overflow-y-auto p-3"><div class="bg-white rounded-2xl max-w-md mx-auto p-4 space-y-2 text-sm">
+    <h3 class="font-extrabold">Copy ${weekName(Array.from({ length: 6 }, (_, i) => addDays(planWeek, i)))} to...</h3>
+    <div class="flex gap-2">${months.map(m => chip(m === pasteMonth, MONTHS[m.slice(5) - 1] + " " + m.slice(0, 4), `openCopy('${m}')`)).join("")}</div>
+    <div class="flex gap-2">${chip(false, "Weeks 1, 3, 5", "tickWeeks(1)")}${chip(false, "Weeks 2, 4, 6", "tickWeeks(0)")}</div>
+    ${rows}
+    <label class="flex gap-2 items-center font-bold"><input type="checkbox" id="pwReplace" /> Replace existing visits in ticked weeks</label>
+    <div class="flex gap-2"><button onclick="pasteWeek()" class="flex-1 py-2.5 rounded-xl bg-teal-700 text-white font-bold">Paste</button><button onclick="document.getElementById('pickModal').remove()" class="px-4 rounded-xl bg-slate-100 font-bold">Cancel</button></div></div></div>`);
+}
+const tickWeeks = odd => document.querySelectorAll("#pickModal .pw").forEach(c => c.checked = !c.disabled && c.value % 2 === odd);
+function pasteWeek() {
+  const ticked = [...document.querySelectorAll("#pickModal .pw:checked")].map(c => +c.value);
+  if (!ticked.length) return alert("Tick at least one week.");
+  const source = weekSource(), mrs = new Set(source.map(p => p.mrId)), t = todayStr();
+  const days = monthWeeks(pasteMonth).filter(w => ticked.includes(w.no)).flatMap(w => w.days).filter(d => d >= t);
+  if (document.getElementById("pwReplace").checked) db.weeklyPlans = db.weeklyPlans.filter(p => !(p.type === "call" && mrs.has(p.mrId) && days.includes(p.date)));
+  // Monday pastes to Monday, and so on. A doctor may repeat on other days of the same week.
+  const added = days.reduce((n, date) => n + source.filter(p => new Date(p.date).getUTCDay() === new Date(date).getUTCDay()).reduce((k, p) => k + putPlan(p.doctorId, date), 0), 0);
+  mrs.forEach(id => { const r = repeatOf(id); if (r) r.on = false; });
+  document.getElementById("pickModal").remove();
+  saveDB("Pasted weekly plan"); renderView();
+  alert(added + " visits pasted into " + ticked.length + " week(s).");
+}
+
 // Repeat weekly: one setting for each MR, saved with the plans
 const repeatOf = mrId => db.weeklyPlans.find(p => p.id === "rep_" + mrId);
 function setRepeat(mrId, on) {
@@ -1454,9 +1502,9 @@ function viewPlan() {
     const missing = planDoctors().filter(d => d.potential === "High" && !ids.has(d.id));
     const oneMr = currentUser.role === "MR" ? currentUser.id : planMr !== "ALL" ? planMr : "";
     week = `<div class="card p-3 space-y-2">
-      <div class="flex justify-between items-center gap-2 text-sm"><button onclick="planWeek=addDays(planWeek,-7);renderView()" class="px-3 py-2 rounded-lg bg-slate-100 font-bold">‹</button><b>${nice(days[0])} to ${nice(days[5])}${planWeek === mondayOf(t) ? " (this week)" : ""}</b><button onclick="planWeek=addDays(planWeek,7);renderView()" class="px-3 py-2 rounded-lg bg-slate-100 font-bold">›</button></div>
+      <div class="flex justify-between items-center gap-2 text-sm"><button onclick="planWeek=addDays(planWeek,-7);renderView()" class="px-3 py-2 rounded-lg bg-slate-100 font-bold">‹</button><b>${weekName(days)}<br>${nice(days[0])} to ${nice(days[5])}${planWeek === mondayOf(t) ? " (this week)" : ""}</b><button onclick="planWeek=addDays(planWeek,7);renderView()" class="px-3 py-2 rounded-lg bg-slate-100 font-bold">›</button></div>
       <div class="grid grid-cols-3 md:grid-cols-6 gap-2">${days.map(d => chip(d === planDay, nice(d) + " | " + all.filter(p => p.date === d).length, `planDay='${d}';renderView()`)).join("")}</div>
-      <div class="flex flex-wrap gap-2">${chip(false, "Copy " + dayName(planDay) + " to next " + dayName(planDay), `copyPlan('${planDay}','${planDay}','next ${dayName(planDay)}')`)}${chip(false, "Copy week to next week", `copyPlan('${planWeek}','${addDays(planWeek, 6)}','next week')`)}</div>
+      <div class="flex flex-wrap gap-2">${chip(false, "Copy " + dayName(planDay) + " to next " + dayName(planDay), `copyPlan('${planDay}','${planDay}','next ${dayName(planDay)}')`)}${chip(false, "Copy week to...", "openCopy()")}</div>
       ${oneMr ? `<label class="flex gap-2 items-center text-sm font-bold"><input type="checkbox" ${repeatOf(oneMr)?.on ? "checked" : ""} onchange="setRepeat('${oneMr}', this.checked)" /> Repeat weekly</label>` : ""}
       ${missing.length ? `<details class="text-xs text-rose-800"><summary class="font-bold">High potential not planned this week: ${missing.length}</summary>${missing.map(d => esc(d.name)).join(", ")}</details>` : ""}</div>`;
   }
