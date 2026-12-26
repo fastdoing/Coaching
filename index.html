@@ -558,7 +558,7 @@ function viewDoctors() {
 
   shownDoctors = filtered;
   const prodCounts = db.settings.products.slice(0, 4).map(p => {
-    const cnt = scoped.filter(d => (d.ourProducts || []).includes(p)).length;
+    const cnt = scoped.filter(d => (d.products || []).some(l => l.product === p) || (d.ourProducts || []).includes(p) || d.p1 === p).length; // any priority
     return `<div class="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200"><div class="text-[11px] text-emerald-900 font-semibold truncate">${esc(p)}</div><div class="text-xl font-extrabold text-emerald-700">${cnt} <span class="text-xs font-normal">doctors</span></div></div>`;
   }).join("");
 
