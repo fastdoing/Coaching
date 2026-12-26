@@ -661,16 +661,35 @@ function summarise(d) {
   d.compPacksMonthly = comps.reduce((t, c) => t + num(c.packs), 0);
 }
 function productSummary(d) {
-  return (d.products || []).map(l => `<div class="text-xs mt-1 p-2 rounded-lg bg-white/70 border">${l.priority ? l.priority + ". " : ""}<b>${esc(l.product)}</b>: ${esc(l.status || (l.ours ? "Prescribing our brand" : "Not prescribing our brand"))} • ours ${num(l.ourPacks)}/mo • potential ${linePotential(l)}/mo${(l.comps || []).map(c => " • " + esc(c.brand) + " " + (c.pct ? num(c.pct) + "%" : num(c.packs) + " packs")).join("")}${l.reason ? " • Reason: " + esc(l.reason) : ""}</div>`).join("");
+  return (d.products || []).map(l => `<div class="text-xs mt-1 p-2 rounded-lg bg-white/70 border">${l.priority ? l.priority + ". " : ""}<b>${esc(l.product)}</b>: ${esc(l.status || (l.ours ? "Prescribing our brand" : "Not prescribing our brand"))} • ours ${num(l.ourPacks)}/mo • total ${esc(molecule(l.product))} ${linePotential(l)}/mo${(l.comps || []).map(c => " • " + esc(c.brand) + " " + (c.pct ? num(c.pct) + "%" : num(c.packs) + " packs")).join("")}${l.reason ? " • Reason: " + esc(l.reason) : ""}</div>`).join("");
 }
 
 // ADD / EDIT DOCTOR
 const BOX = "border rounded-lg p-2 w-full";
 const STATUSES = ["Core prescriber", "Mix prescriber", "Not prescribing our brand", "Not prescribing generic"];
 const inp = (cls, value, label, type = "text", extra = "") => `<input class="${cls} ${BOX}" type="${type}" min="0" value="${esc(value || "")}" placeholder="${label}" ${extra} />`;
-function compHtml(c = {}) {
+const molecule = p => (String(p).match(/\(([A-Za-z-]+)/) || [])[1] || "";
+// Brands entered in the Competitors tab (or already used for a doctor) against this product
+function brandsFor(product) {
+  const found = new Map();
+  db.competitors.filter(x => x.ourProduct === product).forEach(x => found.set(x.brandName, x));
+  db.doctors.flatMap(d => d.products || []).filter(l => l.product === product).flatMap(l => l.comps || []).forEach(x => { if (!found.has(x.brand)) found.set(x.brand, x); });
+  return found;
+}
+function pickBrand(sel) {
+  const box = sel.closest(".comp"), other = sel.value === "__other", info = brandsFor(sel.closest(".pline").dataset.product).get(sel.value);
+  const brand = box.querySelector(".cb");
+  brand.value = other ? "" : sel.value;
+  brand.classList.toggle("hidden", !other);
+  box.querySelector(".cc").value = info?.company || "";
+  box.querySelector(".cpr").value = info?.price || "";
+}
+function compHtml(c = {}, product = "") {
+  const brands = [...brandsFor(product).keys()].filter(Boolean);
+  if (c.brand && !brands.includes(c.brand)) brands.push(c.brand);
+  const pick = brands.length ? `<select class="border rounded-lg p-2 w-full" onchange="pickBrand(this)"><option value="">Select competitor brand</option>${brands.map(b => `<option value="${esc(b)}" ${b === c.brand ? "selected" : ""}>${esc(b)}</option>`).join("")}<option value="__other">Other brand (type it)</option></select>` : "";
   return `<div class="comp border rounded-lg p-2 space-y-2 bg-white">
-    ${inp("cb", c.brand, "Competitor brand", "text", 'list="brandList"')}${inp("cc", c.company, "Company", "text", 'list="companyList"')}
+    ${pick}${brands.length ? inp("cb", c.brand, "Type brand name", "text", 'list="brandList"').replace('class="', 'class="hidden ') : inp("cb", c.brand, "Competitor brand", "text", 'list="brandList"')}${inp("cc", c.company, "Company", "text", 'list="companyList"')}
     <div class="grid grid-cols-2 gap-2">${inp("cpr", c.price, "Offer price")}${inp("cpc", c.pct, "% of prescriptions", "number", 'max="100" step="any"')}</div>
     ${inp("cr", c.reason, "Reason for prescribing")}
     <button type="button" onclick="this.parentElement.remove()" class="text-rose-700 font-bold">Remove competitor</button></div>`;
@@ -684,8 +703,8 @@ function lineHtml(name, l, count) {
     <div class="body space-y-2 mt-2">
       <select class="pr ${BOX}"><option value="">Priority</option>${Array.from({ length: count }, (_, i) => `<option ${l?.priority == i + 1 ? "selected" : ""}>${i + 1}</option>`).join("")}</select>
       <select class="st ${BOX}" onchange="showLine(this.closest('.pline'))"><option value="">Prescriber type</option>${STATUSES.map(v => `<option ${status === v ? "selected" : ""}>${v}</option>`).join("")}</select>
-      <div class="packs grid grid-cols-2 gap-2">${inp("lq", l?.ourPacks, "Our packs / month", "number")}${inp("lt", pot, "Total packs / month", "number")}</div>
-      <div class="comps space-y-2">${comps.map(compHtml).join("")}<button type="button" onclick="this.insertAdjacentHTML('beforebegin', compHtml())" class="w-full py-2 rounded-lg bg-amber-100 font-bold">+ Add competitor</button></div>
+      <div class="packs grid grid-cols-2 gap-2"><label class="text-[11px] font-bold">Our packs / month${inp("lq", l?.ourPacks, "0", "number")}</label><label class="text-[11px] font-bold">Total ${esc(molecule(name))} packs / month (all brands)${inp("lt", pot, "0", "number")}</label></div>
+      <div class="comps space-y-2">${comps.map(c => compHtml(c, name)).join("")}<button type="button" onclick="this.insertAdjacentHTML('beforebegin', compHtml({}, this.closest('.pline').dataset.product))" class="w-full py-2 rounded-lg bg-amber-100 font-bold">+ Add competitor</button></div>
       ${inp("lr", l?.reason, "Reason")}
     </div></div>`;
 }
