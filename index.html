@@ -434,7 +434,7 @@ function enterApp(found, tab) {
   ensureWeek();
 }
 
-function logout() { localStorage.removeItem("rb_session"); document.getElementById("docModal")?.remove(); document.getElementById("pickModal")?.remove(); closeUser(); closeCall(); closeTask(); closeTopic(); editComp = null; logAudit("Logged out"); currentUser = null; document.getElementById("appShell").classList.add("hidden"); document.getElementById("loginScreen").classList.remove("hidden"); }
+function logout() { localStorage.removeItem("rb_session"); document.getElementById("docModal")?.remove(); document.getElementById("pickModal")?.remove(); closeUser(); closeCall(); closeTask(); closeTopic(); closePlanner(); editComp = null; logAudit("Logged out"); currentUser = null; document.getElementById("appShell").classList.add("hidden"); document.getElementById("loginScreen").classList.remove("hidden"); }
 
 function tabsForRole(role) {
   if (role === "ADMIN") return [
@@ -1120,19 +1120,19 @@ function allTrials() {
   const saved = records("topic").filter(t => t.group === "trial");
   return [...TRIALS.map(t => saved.find(s => s.id === t.id) || t), ...saved.filter(s => !TRIALS.some(t => t.id === s.id))];
 }
-function allTopics(group) {
-  if (group === "trial") return allTrials().map(t => ({ ...t, key: t.id }));
+function allTopics(group, drafts) {
+  if (group === "trial") return allTrials().filter(t => drafts || t.status !== "draft").map(t => ({ ...t, key: t.id }));
   const built = group === "mr" ? SUBS.flatMap((list, t) => list.map(h => ({ key: "mr:" + h, title: h, t }))) : RM_SUBS.map(h => ({ key: "rm:" + h, title: h }));
-  return [...built, ...records("topic").filter(t => t.group === group).map(t => ({ ...t, key: t.id }))];
+  return [...built, ...records("topic").filter(t => t.group === group && (drafts || t.status !== "draft")).map(t => ({ ...t, key: t.id }))];
 }
 // A topic set for the day wins over one set for the week
 function pinned(group) {
   const pin = (scope, date) => records("pin").find(p => p.group === group && p.scope === scope && p.date === date && p.ref);
-  const found = pin("day", todayStr()) || pin("week", workWeek().week);
+  const found = pin("day", lessonDate()) || pin("week", workWeek().week);
   return found && allTopics(group).find(t => t.key === found.ref && !hiddenKey(t.key));
 }
 function todayTrial() {
-  const list = allTrials().filter(t => !hiddenKey(t.id));
+  const list = allTrials().filter(t => !hiddenKey(t.id) && t.status !== "draft" && (t.type !== "topic" || t.rotate || TRIALS.some(b => b.id === t.id)));
   const n = dayNumber() * 6 + workWeek().index;
   return pinned("trial") || list[((n % list.length) + list.length) % list.length];
 }
@@ -1140,70 +1140,221 @@ const pct = text => esc(text).replace(/(\d+(\.\d+)?%)/g, '<b class="text-base te
 function trialCard(t) {
   if (!t) return "";
   const line = (label, value) => value ? `<p><b>${label}:</b> ${esc(value)}</p>` : "";
-  return `<div class="rounded-xl border border-amber-300 bg-amber-50 p-3 space-y-1 text-xs"><p class="font-bold text-amber-800">${esc(t.product || "")}</p><h4 class="font-extrabold text-sm">${esc(t.title)}</h4>
+  return `<div class="rounded-xl border border-amber-300 bg-amber-50 p-3 space-y-1 text-xs"><p class="font-bold text-amber-800">${esc(t.product || "")}</p><h4 class="font-extrabold text-sm">${esc(t.title)} ${t.ai && !t.checked ? UNCHECKED : ""}</h4>
     ${t.adv ? `<div class="rounded-lg bg-emerald-100 border border-emerald-300 p-2 font-bold text-emerald-900">Our advantage: ${pct(t.adv)}</div>` : ""}
     ${line("Design", t.design)}${line("Disease", t.disease)}${line("Purpose", t.purpose)}${line("Patients", t.arms)}
-    <div class="whitespace-pre-wrap font-bold bg-white rounded-lg p-2">${pct(t.results || "")}</div>${line("Safety", t.safety)}${line("Reference", t.ref)}
+    <div class="whitespace-pre-wrap font-bold bg-white rounded-lg p-2">${pct(t.results || "")}</div>${line("Safety", t.safety)}${line("Reference", t.ref)}${/^https:\/\//.test(t.link || "") ? `<a class="block underline text-teal-700 font-bold" target="_blank" rel="noopener" href="${esc(t.link)}">Open source</a>` : ""}
     ${/denosumab/i.test(t.product || "") ? `<p class="text-[10px] text-slate-500">${ORIG}</p>` : ""}</div>`;
 }
 
-// ADMIN PANEL
-let topicGroup = "trial";
-function viewTopics() {
-  if (currentUser.role !== "ADMIN") return "";
-  const pins = records("pin").filter(p => p.group === topicGroup && p.ref);
-  const isPin = (key, scope) => pins.some(p => p.ref === key && p.scope === scope && p.date === (scope === "day" ? todayStr() : workWeek().week));
-  const btn = (label, click, on) => `<button onclick="${click}" class="px-3 py-1.5 rounded-lg text-xs font-bold ${on ? "tab-active" : "bg-slate-100"}">${label}</button>`;
-  const list = allTopics(topicGroup);
-  return `<div class="card p-4 space-y-3 text-sm"><h3 class="font-extrabold">Learning Topics (Admin only)</h3>
-    <div class="flex flex-wrap gap-2">${[["trial","Trials"],["mr","MR topics"],["rm","Manager topics"]].map(([k, l]) => btn(l, `topicGroup='${k}';renderView()`, topicGroup === k)).join("")}${btn("+ Add", "editTopic()")}</div>
-    <p class="text-xs text-slate-500">"Today" and "This week" override the normal order. Tap again to undo.</p>
-    ${list.map((t, i) => `<div class="border rounded-lg p-2 ${hiddenKey(t.key) ? "opacity-50" : ""}"><b>${esc(t.title)}</b> <span class="text-[11px] text-slate-500">${esc(t.product || "")}${hiddenKey(t.key) ? " • hidden" : ""}</span>
-      <div class="flex flex-wrap gap-2 mt-1">${btn("Today", `pinTopic(${i},'day')`, isPin(t.key, "day"))}${btn("This week", `pinTopic(${i},'week')`, isPin(t.key, "week"))}${btn("Edit", `editTopic(${i})`)}${btn(hiddenKey(t.key) ? "Restore" : "Hide", `hideTopic(${i})`)}</div></div>`).join("")}</div>`;
+// PRODUCT NEWS found by the Saturday run: last 14 days
+const UNCHECKED = '<span class="text-[10px] text-slate-500">AI, unchecked</span>';
+function newsCard() {
+  const since = addDays(todayStr(), -14), admin = currentUser.role === "ADMIN";
+  const list = records("news").filter(n => n.date >= since && !hiddenKey(n.id)).sort((a, b) => (b.safety - a.safety) || b.date.localeCompare(a.date));
+  if (!list.length) return "";
+  return `<details class="card p-4 my-3 text-sm" open><summary class="font-extrabold">Product news (${list.length})</summary>${list.map(n => `<div class="border-t py-2"><p class="text-[11px] font-bold ${n.safety ? "text-rose-700" : "text-teal-700"}">${n.safety ? "SAFETY • " : ""}${esc(n.product)} • ${esc(n.date)}</p><p class="whitespace-pre-wrap">${esc(n.text)}</p>${/^https:\/\//.test(n.link || "") ? `<a class="underline text-teal-700 text-xs" target="_blank" rel="noopener" href="${esc(n.link)}">Source</a> ` : ""}${n.checked ? "" : UNCHECKED}${admin ? `<div class="flex gap-2 mt-1">${smallBtn("Edit", `changeNews('${n.id}','edit')`)}${n.checked ? "" : smallBtn("Checked", `changeNews('${n.id}','check')`)}${smallBtn("Hide", `changeNews('${n.id}','hide')`)}</div>` : ""}</div>`).join("")}</details>`;
 }
+function changeNews(id, what) {
+  if (currentUser.role !== "ADMIN") return;
+  const n = db.weeklyPlans.find(p => p.id === id); if (!n) return;
+  if (what === "hide") putRecord({ id: "hide_" + id, type: "hide", mrId: "", on: true });
+  if (what === "restore") putRecord({ id: "hide_" + id, type: "hide", mrId: "", on: false });
+  if (what === "check") n.checked = true;
+  if (what === "edit") { const text = prompt("News text", n.text); if (!text?.trim()) return; n.text = text.trim(); n.checked = true; }
+  saveDB("Changed product news"); renderView();
+}
+// One tap: the card counts as checked and the AI's advantage line is shown
+function checkTrial(el) {
+  if (currentUser.role !== "ADMIN") return;
+  const t = db.weeklyPlans.find(p => p.id === keyOf(el)); if (!t) return;
+  if (!confirm("Checked against the source?\n\nOur advantage: " + (t.advDraft || "(none)"))) return;
+  t.checked = true; t.adv = t.adv || t.advDraft || "";
+  saveDB("Checked AI trial"); renderView();
+}
+
+// NEWS inside Learning Topics: always visible to Admin, even when empty
+let showNews = false, findingNews = false;
+function newsAdmin() {
+  const list = records("news").slice().sort((a, b) => b.date.localeCompare(a.date));
+  return `<div class="border rounded-xl p-3 space-y-2 bg-slate-50">
+    <select id="nwProd" class="border rounded-lg p-2 w-full">${db.settings.products.map(p => `<option>${esc(p)}</option>`).join("")}</select>
+    <div class="flex flex-wrap gap-2">${smallBtn("Find news with AI now", "findNews()", true)}${smallBtn("+ Write news", "writeNews()", true)}</div>
+    <p id="nwMsg" class="text-xs text-rose-700"></p>
+    ${list.map(n => `<div class="border-t pt-2"><p class="text-[11px] font-bold">${n.safety ? "SAFETY • " : ""}${esc(n.product)} • ${esc(n.date)}${hiddenKey(n.id) ? " • hidden" : ""}</p><p class="whitespace-pre-wrap">${esc(n.text)}</p>${/^https:\/\//.test(n.link || "") ? `<a class="underline text-teal-700 text-xs" target="_blank" rel="noopener" href="${esc(n.link)}">Source</a> ` : ""}${n.checked ? "" : UNCHECKED}<div class="flex gap-2 mt-1">${smallBtn("Edit", `changeNews('${n.id}','edit')`)}${n.checked ? "" : smallBtn("Checked", `changeNews('${n.id}','check')`)}${smallBtn(hiddenKey(n.id) ? "Restore" : "Hide", `changeNews('${n.id}','${hiddenKey(n.id) ? "restore" : "hide"}')`)}</div></div>`).join("") || '<p class="text-slate-500">No news yet.</p>'}</div>`;
+}
+function publishNews(product, text, link, extra) {
+  db.weeklyPlans.push({ id: uid("news"), type: "news", mrId: "", date: todayStr(), product, text, link, ...extra });
+  saveDB("Published product news"); renderView();
+}
+function writeNews() {
+  if (currentUser.role !== "ADMIN") return;
+  const product = document.getElementById("nwProd").value, text = prompt("News about " + product)?.trim();
+  if (!text) return;
+  publishNews(product, text, (prompt("Source link (optional)") || "").trim(), { checked: true, safety: false });
+}
+async function findNews() {
+  if (currentUser.role !== "ADMIN" || findingNews) return;
+  const product = document.getElementById("nwProd").value, msg = document.getElementById("nwMsg");
+  findingNews = true; msg.textContent = "Searching...";
+  try {
+    const r = await geminiFetch(db.settings.geminiModel, { tools: [{ google_search: {} }], generationConfig: { maxOutputTokens: 6000 }, contents: [{ parts: [{ text: `Today is ${todayStr()}. Search for news from the last 7 days about the molecule or brand ${product}: safety warning, approval, new study or guideline change, including Pakistan (DRAP). Reply with JSON only, keys: text (at most 2 short lines, with the news date), safety (true or false). Never invent. If there is none, reply {"text":""}.` }] }] });
+    if (!r.ok) throw new Error(await aiReason(r));
+    const c = (await r.json()).candidates?.[0], text = (c?.content?.parts || []).map(p => p.text || "").join("");
+    const n = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
+    const link = (c.groundingMetadata?.groundingChunks || []).map(g => g.web?.uri).find(u => u?.startsWith("https://"));
+    if (!n.text) msg.textContent = "No news found for the last 7 days.";
+    else if (!link) msg.textContent = "News had no source link, so it was not published.";
+    else publishNews(product, String(n.text), link, { ai: true, checked: false, safety: n.safety === true || n.safety === "true" });
+  } catch (e) { msg.textContent = e.message; }
+  findingNews = false;
+}
+
+// ADMIN PANEL: week planner, AI drafts and library
+let topicGroup = "trial";
+const GROUPS = [["trial","Trial"],["mr","MR topic"],["rm","Manager topic"]];
+// Sunday already shows Monday's learning
+const lessonDate = () => new Date(todayStr()).getUTCDay() === 0 ? addDays(todayStr(), 1) : todayStr();
+const workDays = from => { const out = []; for (let d = from; out.length < 6; d = addDays(d, 1)) if (new Date(d).getUTCDay() !== 0) out.push(d); return out; };
+const dayPin = (group, date) => records("pin").find(p => p.group === group && p.scope === "day" && p.date === date && p.ref)?.ref || "";
+const setPin = (group, date, ref) => putRecord({ id: "pin_day_" + group + "_" + date, type: "pin", mrId: "", group, scope: "day", date, ref });
 function putRecord(rec) {
   const old = db.weeklyPlans.find(p => p.id === rec.id);
   if (old) Object.assign(old, rec); else db.weeklyPlans.push(rec);
 }
-function pinTopic(i, scope) {
+function topicStatus(group, t) {
+  if (t.status === "draft") return "Draft";
+  const t0 = lessonDate(), dates = records("pin").filter(p => p.group === group && p.ref === t.key).map(p => p.date).sort();
+  if (dates.includes(t0)) return "Live";
+  const next = dates.find(d => d > t0);
+  if (next) return "Scheduled " + next;
+  if (dates.length) return "Past " + dates.at(-1);
+  return t.type === "topic" && !t.rotate ? "Library (not shown to team)" : "Automatic";
+}
+const smallBtn = (label, click, on) => `<button type="button" onclick="${click}" class="px-3 py-1.5 rounded-lg text-xs font-bold ${on ? "tab-active" : "bg-slate-100"}">${label}</button>`;
+function viewTopics() {
+  if (currentUser.role !== "ADMIN") return "";
+  return `<div class="card p-4 space-y-3 text-sm"><h3 class="font-extrabold">Learning Topics (Admin only)</h3>
+    <div class="flex flex-wrap gap-2">${smallBtn("📅 This week", "openPlanner()", true)}${smallBtn("+ Add topic", "editTopic()", true)}${smallBtn("📰 News (" + records("news").filter(n => !hiddenKey(n.id)).length + ")", "showNews=!showNews;renderView()", showNews)}</div>
+    ${showNews ? newsAdmin() : ""}
+    <div class="flex flex-wrap gap-2">${GROUPS.map(([k, l]) => smallBtn(l + "s", `topicGroup='${k}';renderView()`, topicGroup === k)).join("")}</div>
+    ${allTopics(topicGroup, true).map(t => { const k = esc(t.key).replace(/&#39;/g, "\\&#39;"); return `<div class="border rounded-lg p-2 ${hiddenKey(t.key) ? "opacity-50" : ""}" data-key="${esc(t.key)}"><b>${esc(t.title)}</b> <span class="text-[11px] text-slate-500">${esc(t.product || "")} • ${topicStatus(topicGroup, t)}${hiddenKey(t.key) ? " • hidden" : ""}</span>
+      <div class="flex flex-wrap gap-2 mt-1">${t.status === "draft" ? "" : smallBtn("Today", "pinTopic(this)", dayPin(topicGroup, lessonDate()) === t.key)}${smallBtn("Edit", "editTopic(this)")}${t.ai && !t.checked ? smallBtn("Checked", "checkTrial(this)", true) : ""}${smallBtn(hiddenKey(t.key) ? "Restore" : "Hide", "hideTopic(this)")}</div></div>`; }).join("")}</div>`;
+}
+const keyOf = el => el.closest("[data-key]").dataset.key;
+function pinTopic(el) {
   if (currentUser.role !== "ADMIN") return;
-  const key = allTopics(topicGroup)[i].key, id = "pin_" + scope + "_" + topicGroup, date = scope === "day" ? todayStr() : workWeek().week;
-  const old = db.weeklyPlans.find(p => p.id === id);
-  putRecord({ id, type: "pin", mrId: "", group: topicGroup, scope, date, ref: old && old.ref === key && old.date === date ? "" : key });
+  const key = keyOf(el);
+  setPin(topicGroup, lessonDate(), dayPin(topicGroup, lessonDate()) === key ? "" : key);
   saveDB("Set learning topic"); renderView();
 }
-function hideTopic(i) {
+function hideTopic(el) {
   if (currentUser.role !== "ADMIN") return;
-  const key = allTopics(topicGroup)[i].key;
+  const key = keyOf(el);
   putRecord({ id: "hide_" + key, type: "hide", mrId: "", on: !hiddenKey(key) });
   saveDB("Changed learning topics"); renderView();
 }
-const closeTopic = () => document.getElementById("topicModal")?.remove();
-let editing = null;
-function editTopic(i) {
+
+// Week planner: the choices are kept here until saved
+let week = null;
+const closePlanner = () => document.getElementById("planModal")?.remove();
+function openPlanner(start = lessonDate()) {
   if (currentUser.role !== "ADMIN") return;
-  editing = i === undefined ? null : allTopics(topicGroup)[i];
-  const e = editing || {}, box = "border rounded-lg p-2 w-full";
-  const fields = topicGroup === "trial" ? TRIAL_FIELDS : [["title","Topic"], ...(topicGroup === "mr" ? [["product","Product (blank = all, in turn)"]] : [])];
+  week = { days: workDays(start), pick: {} };
+  week.days.forEach(d => GROUPS.forEach(([g]) => week.pick[g + d] = dayPin(g, d)));
+  drawPlanner();
+}
+function drawPlanner() {
+  const options = (g, sel) => `<option value="">Automatic</option>` + allTopics(g).filter(t => !hiddenKey(t.key)).map(t => `<option value="${esc(t.key)}" ${t.key === sel ? "selected" : ""}>${esc(t.title)}</option>`).join("");
+  closePlanner();
+  document.body.insertAdjacentHTML("beforeend", `<div id="planModal" class="fixed inset-0 modal-bg z-50 overflow-y-auto p-3"><div class="bg-white rounded-2xl max-w-md mx-auto p-4 space-y-2 text-sm"><h3 class="font-extrabold">6 working days</h3>
+    <label class="block text-xs font-bold">Start date<input type="date" value="${week.days[0]}" onchange="if(this.value)openPlanner(this.value)" class="border rounded-lg p-2 w-full" /></label>
+    ${week.days.map(d => `<div class="border rounded-xl p-2 bg-slate-50 space-y-1"><b>${nice(d)}${d === todayStr() ? " (today)" : ""}</b>${GROUPS.map(([g, l]) => `<label class="block text-[11px] font-bold">${l}<select onchange="week.pick['${g + d}']=this.value" class="border rounded-lg p-2 w-full text-xs">${options(g, week.pick[g + d])}</select></label>`).join("")}</div>`).join("")}
+    <div class="flex flex-wrap gap-2"><button onclick="saveWeek(false)" class="flex-1 py-2.5 rounded-xl bg-teal-700 text-white font-bold">Save week</button><button onclick="saveWeek(true)" class="px-3 rounded-xl bg-sky-100 font-bold">Save + copy to next 6 days</button><button onclick="closePlanner()" class="px-3 py-2 rounded-xl bg-slate-100 font-bold">Cancel</button></div></div></div>`);
+}
+function saveWeek(copy) {
+  if (currentUser.role !== "ADMIN") return;
+  const next = workDays(addDays(week.days[5], 1));
+  week.days.forEach((d, i) => GROUPS.forEach(([g]) => {
+    setPin(g, d, week.pick[g + d]);
+    if (copy) setPin(g, next[i], week.pick[g + d]);
+  }));
+  records("pin").filter(p => p.scope === "week").forEach(p => p.ref = ""); // days now decide
+  closePlanner(); saveDB("Planned learning week"); renderView();
+}
+
+// Add or edit: type a name, let AI draft it, check, then save or make live
+const closeTopic = () => document.getElementById("topicModal")?.remove();
+let editing = null, draft = null;
+function editTopic(el) {
+  if (currentUser.role !== "ADMIN") return;
+  editing = el ? allTopics(topicGroup, true).find(t => t.key === keyOf(el)) : null;
+  draft = { ...(editing || {}), links: editing?.links || [] };
+  if (!draft.adv && draft.advDraft) draft.adv = draft.advDraft;
+  drawTopic();
+}
+function drawTopic() {
+  const box = "border rounded-lg p-2 w-full";
+  const first = ["title","results","ref","link"], fields = topicGroup === "trial" ? [...first.map(k => k === "link" ? ["link", "Source link"] : TRIAL_FIELDS.find(f => f[0] === k)), ...TRIAL_FIELDS.filter(f => !first.includes(f[0]))] : [["title","Topic"], ...(topicGroup === "mr" ? [["product","Product (optional)"]] : []), ["answer","Answer (blank = AI answers on the day)"]];
   closeTopic();
-  document.body.insertAdjacentHTML("beforeend", `<div id="topicModal" class="fixed inset-0 modal-bg z-50 overflow-y-auto p-3"><form onsubmit="saveTopic(event)" class="bg-white rounded-2xl max-w-md mx-auto p-4 space-y-2 text-sm"><h3 class="font-extrabold">${editing ? "Edit" : "Add"}</h3>
-    ${fields.map(([k, label]) => `<label class="block text-xs font-bold">${label}<${k === "results" ? "textarea rows='5'" : "input"} id="tp_${k}" ${k === "title" || k === "ref" ? "required" : ""} class="${box}" ${k === "results" ? ">" + esc(e[k] || "") + "</textarea>" : `value="${esc(e[k] || "")}" />`}</label>`).join("")}
-    <div id="tpPreview"></div>
-    <div class="flex gap-2">${topicGroup === "trial" ? `<button type="button" onclick="document.getElementById('tpPreview').innerHTML=trialCard(readTopic())" class="px-3 rounded-xl bg-sky-100 font-bold">Preview</button>` : ""}<button class="flex-1 py-2.5 rounded-xl bg-teal-700 text-white font-bold">Save</button><button type="button" onclick="closeTopic()" class="px-3 rounded-xl bg-slate-100 font-bold">Cancel</button></div></form></div>`);
+  document.body.insertAdjacentHTML("beforeend", `<div id="topicModal" class="fixed inset-0 modal-bg z-50 overflow-y-auto p-3"><div class="bg-white rounded-2xl max-w-md mx-auto p-4 space-y-2 text-sm"><h3 class="font-extrabold">${editing ? "Edit" : "Add topic"}</h3>
+    ${editing ? "" : `<div class="flex gap-2">${GROUPS.map(([k, l]) => smallBtn(l, `draft=readTopic();topicGroup='${k}';drawTopic()`, topicGroup === k)).join("")}</div>`}
+    <button type="button" id="aiFind" onclick="findTopic()" class="w-full py-2.5 rounded-xl bg-indigo-700 text-white font-bold">Find with AI (type only the name)</button>
+    <p id="tpMsg" class="text-xs text-rose-700"></p>
+    ${topicGroup === "trial" ? smallBtn("Check on PubMed", "checkPubmed()") : ""}
+    ${fields.map(([k, label]) => `<label class="block text-xs font-bold">${label}${["results","answer"].includes(k) ? `<textarea rows="4" id="tp_${k}" class="${box}">${esc(draft[k] || "")}</textarea>` : `<input id="tp_${k}" value="${esc(draft[k] || "")}" class="${box}" />`}</label>`).join("")}
+    ${draft.links.map(l => `<a class="block underline text-teal-700 text-xs" target="_blank" rel="noopener" href="${esc(l.uri)}">${esc(l.title || "Source")}</a>`).join("")}
+    <div id="tpPreview"></div>${topicGroup === "trial" ? smallBtn("Preview", "document.getElementById('tpPreview').innerHTML=trialCard(readTopic())") : ""}
+    <label class="flex gap-2 items-center font-bold text-xs"><input type="checkbox" id="tpChecked" /> I checked this</label>
+    <label class="block text-xs font-bold">Live date<input type="date" id="tpDate" value="${lessonDate()}" min="${lessonDate()}" class="${box}" /></label>
+    <div class="grid grid-cols-2 gap-2"><button type="button" onclick="saveTopic('draft')" class="py-2 rounded-xl bg-slate-200 font-bold">Save draft</button><button type="button" onclick="saveTopic('save')" class="py-2 rounded-xl bg-sky-100 font-bold">Save to library</button><button type="button" onclick="saveTopic('live')" class="py-2 rounded-xl bg-teal-700 text-white font-bold">Make live on date</button><button type="button" onclick="closeTopic()" class="py-2 rounded-xl bg-slate-100 font-bold">Cancel</button></div></div></div>`);
+}
+function checkPubmed() {
+  const name = document.getElementById("tp_title").value.trim();
+  if (name) window.open("https://pubmed.ncbi.nlm.nih.gov/?term=" + encodeURIComponent(name), "_blank", "noopener");
 }
 function readTopic() {
-  const out = {};
+  const out = { ...draft };
   document.querySelectorAll("#topicModal [id^=tp_]").forEach(el => out[el.id.slice(3)] = el.value.trim());
   return out;
 }
-function saveTopic(e) {
-  e.preventDefault();
+async function findTopic() {
+  draft = readTopic();
+  const msg = document.getElementById("tpMsg"), button = document.getElementById("aiFind");
+  if (!draft.title) return msg.textContent = "Type the name first.";
+  button.disabled = true; msg.textContent = "Searching...";
+  const keys = topicGroup === "trial" ? TRIAL_FIELDS.map(f => f[0]) : ["title", "answer"];
+  const before = draft.link;
+  try {
+    const r = await searchFetch(db.settings.geminiModel, { tools: [{ google_search: {} }], generationConfig: { maxOutputTokens: 6000 }, contents: [{ parts: [{ text: `Search and fill this very short learning card for a pharma team: "${draft.title}"${draft.product ? " (" + draft.product + ")" : ""}. Reply with JSON only, string values, keys: ${keys.join(", ")}. ${topicGroup === "trial" ? "results: one line per result with both arms and percentages. adv: only the advantage the study proves; call non-inferiority non-inferiority, never superiority. safety: one short line. ref: authors, journal, year." : "answer: at most 4 short lines, then a Reference line."} Never invent; write "not found".` }] }] });
+    if (!r.ok) throw new Error(await aiReason(r));
+    const c = (await r.json()).candidates?.[0], text = (c?.content?.parts || []).map(p => p.text || "").join("");
+    const data = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
+    keys.forEach(k => { if (data[k] && (k !== "title" || !draft.title) && !(k === "product" && draft.product)) draft[k] = Array.isArray(data[k]) ? data[k].join("\n") : String(data[k]); });
+    draft.links = (c.groundingMetadata?.groundingChunks || []).map(g => g.web).filter(w => w?.uri?.startsWith("https://")).map(w => ({ uri: w.uri, title: w.title }));
+    draft.link = before || draft.links[0]?.uri || "";
+    drawTopic();
+    document.getElementById("tpMsg").textContent = draft.links.length ? "Draft ready. Open the source link and check every figure." : "Draft written, but Google Search gave no link. Tap Check on PubMed and paste the link.";
+  } catch (e) { msg.textContent = e.message; button.disabled = false; }
+}
+function saveTopic(how) {
   if (currentUser.role !== "ADMIN") return;
-  const data = readTopic();
-  // Editing a built-in MR or manager topic hides the old wording and adds the new one
+  const data = readTopic(), date = document.getElementById("tpDate").value;
+  if (!data.title) return alert("Enter the name.");
+  if (how !== "draft") {
+    if (topicGroup === "trial" && !(data.results && data.ref)) return findTopic(); // AI writes it first
+    if (!document.getElementById("tpChecked").checked) return alert("Tick 'I checked this' first.");
+    if (topicGroup === "trial" && !data.link && !(editing?.ref === data.ref) && !confirm("There is no source link. Publish this trial anyway?")) return;
+  }
+  if (how === "live" && (!date || new Date(date).getUTCDay() === 0)) return alert("Choose a date from Monday to Saturday.");
+  // A changed built-in MR or manager topic replaces the old wording in the automatic turn
   const builtIn = editing && topicGroup !== "trial" && editing.key.includes(":");
+  if (builtIn && how === "draft") return alert("Built-in topics cannot be saved as a draft.");
+  const id = editing && !builtIn ? editing.key : uid("topic");
   if (builtIn) putRecord({ id: "hide_" + editing.key, type: "hide", mrId: "", on: true });
-  putRecord({ ...data, id: editing && !builtIn ? editing.key : uid("topic"), type: "topic", mrId: "", group: topicGroup, t: editing?.t ?? 0 });
+  delete data.key;
+  putRecord({ ...data, id, type: "topic", mrId: "", group: topicGroup, t: editing?.t ?? 0, rotate: builtIn || !!editing?.rotate, checked: how !== "draft", status: how === "draft" ? "draft" : "live" });
+  if (how === "live") setPin(topicGroup, date, id);
   closeTopic(); saveDB("Saved learning topic"); renderView();
 }
 // The five topics AI answers today, after Admin's changes
@@ -1211,23 +1362,23 @@ function dailySubs(who) {
   let list;
   if (who === "mr") {
     const prods = db.settings.products, day = dayNumber();
-    const extra = records("topic").filter(t => t.group === "mr" && !hiddenKey(t.id)).map((t, i) => ({ p: t.product || prods[(day + i) % prods.length], t: 0, h: t.title }));
+    const extra = records("topic").filter(t => t.group === "mr" && t.rotate && !hiddenKey(t.id)).map((t, i) => ({ p: t.product || prods[(day + i) % prods.length], t: t.t || 0, h: t.title, answer: t.answer }));
     const base = linesFor(day).filter(x => !hiddenKey("mr:" + x.h));
     // Admin's own topics take one place a day, in turn
     list = [...(extra.length ? [extra[((day % extra.length) + extra.length) % extra.length]] : []), ...base].slice(0, 5);
   } else {
-    const pool = allTopics("rm").filter(t => !hiddenKey(t.key));
-    list = Array.from({ length: Math.min(5, pool.length) }, (_, i) => ({ h: pool[(((dayNumber() * 5 + i) % pool.length) + pool.length) % pool.length].title }));
+    const pool = allTopics("rm").filter(t => !hiddenKey(t.key) && (t.type !== "topic" || t.rotate));
+    list = Array.from({ length: Math.min(5, pool.length) }, (_, i) => pool[(((dayNumber() * 5 + i) % pool.length) + pool.length) % pool.length]).map(t => ({ h: t.title, answer: t.answer }));
   }
   const pin = pinned(who);
   if (pin) {
     const prods = db.settings.products;
-    list = [{ p: pin.product || prods[0], t: pin.t || 0, h: pin.title }, ...list.filter(x => x.h !== pin.title)].slice(0, 5);
+    list = [{ p: pin.product || prods[0], t: pin.t || 0, h: pin.title, answer: pin.answer }, ...list.filter(x => x.h !== pin.title)].slice(0, 5);
   }
   return list;
 }
 // Changes to today's topics ask AI again; unchanged topics reuse the saved answers
-const subsMark = who => [...dailySubs(who).map(x => (x.p || "") + x.h).join("|")].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 1000003, 7);
+const subsMark = who => [...dailySubs(who).map(x => (x.p || "") + x.h + (x.answer || "")).join("|")].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 1000003, 7);
 
 const todaySubs = (who = audience()) => dailySubs(who);
 const answerKey = (who = audience()) => "learn_" + who + subsMark(who) + "_" + todayStr();
@@ -1237,12 +1388,18 @@ const failKey = who => "rb_fail_" + answerKey(who);
 const failReason = who => localStorage.getItem(failKey(who));
 function retryLearning(who) { localStorage.removeItem(failKey(who)); renderView(); }
 async function fillAnswers(who = audience()) {
-  const key = answerKey(who), subs = todaySubs(who);
+  const key = answerKey(who), all = todaySubs(who), subs = all.filter(x => !x.answer);
   if (filling || savedAnswers(who) || failReason(who)) return;
   filling = true;
   try {
     await syncToSheet(); // use the answers another phone already got today
     if (savedAnswers(who)) { filling = false; if (currentUser && !formBusy()) renderView(); return; }
+    const store = (replies, links) => {
+      const queue = [...replies];
+      (db.guides = db.guides || {})[key] = { parts: all.map(s => s.answer || queue.shift()), links, at: Date.now() };
+      saveDB("Prepared daily learning");
+    };
+    if (!subs.length) { store([], []); filling = false; if (currentUser) renderView(); return; }
     const rm = who === "rm";
     const r = await searchFetch(db.settings.geminiModel, { tools: [{ google_search: {} }], generationConfig: { maxOutputTokens: 9000 }, contents: [{ parts: [{ text: `Search and write ${rm ? "training for a pharma regional manager" : "pharma medical rep training"}. Give the actual answer to each numbered heading in simple English, not instructions on what to study. For each: at most 2 short lines of answer, then a line "Recommendation:", then a line "Reference:" naming the ${rm ? "guideline, book or recognised selling or coaching model" : "guideline (organisation and year), trial name or prescribing information"}. Never invent a figure, trial or reference; write "not found". ${rm ? "The products are " + db.settings.products.join(", ") + "." : ""} Start each answer with a line containing only ### and give exactly ${subs.length} answers in this order:\n${subs.map((x, i) => (i + 1) + ". " + (rm ? x.h : x.p + " - " + TOPICS[x.t][0] + " - " + x.h)).join("\n")}` }] }] });
     if (!r.ok) throw new Error(await aiReason(r));
@@ -1250,8 +1407,7 @@ async function fillAnswers(who = audience()) {
     const parts = (c?.content?.parts || []).map(p => p.text || "").join("").split(/^\W*###.*$/m).slice(1).map(x => x.trim()).filter(Boolean);
     if (parts.length < subs.length) throw new Error("The AI reply was incomplete (" + parts.length + " of " + subs.length + " answers)");
     const links = (c?.groundingMetadata?.groundingChunks || []).map(g => g.web).filter(w => w?.uri?.startsWith("https://"));
-    (db.guides = db.guides || {})[key] = { parts: parts.slice(0, subs.length), links, at: Date.now() };
-    saveDB("Prepared daily learning");
+    store(parts.slice(0, subs.length), links);
   } catch (e) { localStorage.setItem(failKey(who), e.message || "Unknown error"); }
   filling = false;
   if (currentUser && !formBusy()) renderView();
@@ -1925,7 +2081,7 @@ function planDone() {
 }
 function viewMrHome() {
   const docs = db.doctors.filter(d=>d.mrId===currentUser.id), calls = db.calls.filter(c=>c.mrId===currentUser.id&&c.date===todayStr()), tasks = db.assignments.filter(a=>a.toId===currentUser.id&&a.status==="PENDING"), plan = db.weeklyPlans.filter(p=>p.mrId===currentUser.id&&!p.type).slice(-1)[0];
-  return hero() + counters([["Today's plan done", planDone()], ["Calls today", calls.length], ["Pending tasks", tasks.length], ["Doctors", docs.length]]) + tint("plan-tint", todayPanel()) + tint("learn-tint", dailyCard("mr", true)) +
+  return hero() + newsCard() + counters([["Today's plan done", planDone()], ["Calls today", calls.length], ["Pending tasks", tasks.length], ["Doctors", docs.length]]) + tint("plan-tint", todayPanel()) + tint("learn-tint", dailyCard("mr", true)) +
     `<details class="card week-tint p-4"><summary class="font-extrabold">Weekly plan summary</summary><pre class="mt-2 text-xs whitespace-pre-wrap">${esc(plan?.summary || "Prepared automatically on Saturday.")}</pre></details>`;
 }
 let planBusy = false, planTried = 0;
@@ -1946,7 +2102,7 @@ setInterval(() => genPlan().catch(() => { planBusy = false; }), 60000);
 
 function viewMgrHome() {
   const mrs = visibleMRs(), ids = mrs.map(m=>m.id);
-  return hero() + counters([["MRs", mrs.length], ["Calls today", db.calls.filter(c => ids.includes(c.mrId) && c.date === todayStr()).length], ["Pending tasks", db.assignments.filter(a => ids.includes(a.toId) && a.status === "PENDING").length], ["Doctors", db.doctors.filter(d => ids.includes(d.mrId)).length]]) + tint("plan-tint", todayPanel()) + tint("learn-tint", dailyCard(audience(), true));
+  return hero() + newsCard() + counters([["MRs", mrs.length], ["Calls today", db.calls.filter(c => ids.includes(c.mrId) && c.date === todayStr()).length], ["Pending tasks", db.assignments.filter(a => ids.includes(a.toId) && a.status === "PENDING").length], ["Doctors", db.doctors.filter(d => ids.includes(d.mrId)).length]]) + tint("plan-tint", todayPanel()) + tint("learn-tint", dailyCard(audience(), true));
 }
 
 function viewHistory() {
