@@ -192,7 +192,7 @@
         <summary aria-label="Menu"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg></summary>
         <div class="panel">
           <button type="button" onclick="logout()">Logout</button>
-          <small>Version 3.8</small>
+          <small>Version 3.9</small>
         </div>
       </details>
     </header>
@@ -1968,10 +1968,12 @@ function planItems(from, to) {
 const five = t => { const w = String(t).trim().split(/\s+/); return w.slice(0, 5).join(" ") + (w.length > 5 ? "…" : ""); };
 // hides a heading that has nothing under it, also in guides made earlier
 const noEmptySteps = t => t.replace(/^\d+[.)]? [A-Z][A-Z ,&-]+:?[ \t]*\n(?=\s*(\d+[.)]? [A-Z]{3}|SOURCES|No sources)|\s*(?![\s\S]))/gm, "");
-function withEvidence(d, text) {
+const withEvidence = (d, text) => noEmptySteps(text);
+// full saved trials, closed by default, for study outside the call guide
+function trialsBox(d) {
   const all = evidence(), products = [...new Set([d.p1, ...(d.products || []).map(l => l.product)].filter(Boolean))].slice(0, 3);
-  const blocks = products.map((p, i) => p + "\n" + ((all[p] || []).slice(0, i ? 1 : 2).join("\n\n") || "See the AI evidence in the call guide below. Verify before quoting."));
-  return "SAVED EVIDENCE AND TRIALS\n" + (blocks.join("\n\n") || "Add a product to this doctor to see evidence.") + "\n\nCALL GUIDE\n" + noEmptySteps(text);
+  const body = products.filter(p => all[p]?.length).map(p => p + "\n" + all[p].slice(0, 2).join("\n\n")).join("\n\n");
+  return body ? `<details><summary class="font-bold text-teal-800 cursor-pointer py-1">Show trials</summary><div class="whitespace-pre-wrap">${esc(body)}</div></details>` : "";
 }
 function planCard(p, short) {
   const d = db.doctors.find(x => x.id === p.doctorId);
@@ -1986,7 +1988,7 @@ function planCard(p, short) {
     ${today && currentUser.role === "MR" && d.mrId === currentUser.id ? `<button onclick="openCall('${d.id}')" class="px-3 py-1 rounded bg-slate-800 text-white font-bold">${done ? "Log again" : "Log call"}</button>` : ""}
     ${today ? `<div class="flex flex-wrap gap-2 items-center">${ready ? "" : `<select class="len border rounded p-1">${["30 seconds", "60 seconds", "2 minutes", "3 minutes", "5 minutes"].map((t, i) => `<option ${i === 1 ? "selected" : ""}>${t}</option>`).join("")}</select>`}
     <button onclick="planDetail(this,'${esc(d.id)}','${esc(p.date)}')" class="px-3 py-1 rounded bg-teal-700 text-white font-bold">${ready ? (openBox.has("det|" + key) ? "Hide guide" : "Show guide") : "Today's action"}</button></div>
-    <div class="det whitespace-pre-wrap">${ready && openBox.has("det|" + key) ? esc(withEvidence(d, db.guides[key].text)) : ""}</div>` : ""}</div>`;
+    <div class="det whitespace-pre-wrap">${ready && openBox.has("det|" + key) ? esc(withEvidence(d, db.guides[key].text)) : ""}</div>${trialsBox(d)}` : ""}</div>`;
 }
 async function planDetail(btn, id, date) {
   const box = btn.closest(".plan"), out = box.querySelector(".det"), d = db.doctors.find(x => x.id === id);
@@ -2002,7 +2004,7 @@ async function planDetail(btn, id, date) {
   try {
     await syncToSheet(); // another phone or the night run may have made it already
     if (saved()) { btn.disabled = false; renderView(); return; }
-    const r = await searchFetch(db.settings.geminiModel, { tools: [{ google_search: {} }], generationConfig: { maxOutputTokens: 6000 }, contents: [{ parts: [{ text: `Guide a pharma rep through a ${box.querySelector(".len").value} doctor call. Plain text, no markdown. Choose the steps for THIS doctor from specialty, potential, products, recent calls and manager strategy. Always include OPENING, KEY MESSAGE AND EVIDENCE and GAINING COMMITMENT. Add PRE-CALL, PROBING, COMMUNICATION AND LISTENING, OBJECTION HANDLING, CLOSING or POST-CALL only when useful for this doctor: handle an objection raised before, go deeper for high potential, keep it short for low potential, probe more for a doctor with no history. Number the chosen headings 1, 2, 3 in order, never print a heading without content, and give 1 short line under each with the exact words or action. Under KEY MESSAGE AND EVIDENCE give first one line starting KEY MESSAGE: for the priority product, then one line starting EVIDENCE: with the trial or real-world data and its figure, taken from the saved evidence where it fits. If none fits, never say it is missing: answer from your own knowledge with a well-established published study of the same molecule, and start that line EVIDENCE (AI answer, verify before quoting):. Give figures or a reference only if you are certain of them, otherwise state the finding without numbers. Never invent studies, figures or references. Follow the manager strategy if given. We have no samples, literature or printed material: never suggest giving, leaving, dropping or promising any. If the doctor asks for them, give one polite line saying they are not available, then a next step using verbal discussion of the evidence or a follow-up visit. Saved evidence: ${JSON.stringify([...new Set([d.p1, ...(d.products || []).map(l => l.product)])].flatMap(n => evidence()[n] || []))}. Manager strategy: ${db.assignments.find(a => a.doctorId === id && a.date === date)?.details || "none"}. Doctor: ${JSON.stringify({ specialty: d.specialty, potential: d.potential, products: d.products, priority: d.p1 })}. Recent calls: ${JSON.stringify(db.calls.filter(c => c.doctorId === id).slice(-3).map(c => ({ date: c.date, product: c.product, status: c.status, notes: c.notes })))}.` }] }] });
+    const r = await searchFetch(db.settings.geminiModel, { tools: [{ google_search: {} }], generationConfig: { maxOutputTokens: 6000 }, contents: [{ parts: [{ text: `Guide a pharma rep through a ${box.querySelector(".len").value} doctor call. Plain text, no markdown. Choose the steps for THIS doctor from specialty, potential, products, recent calls and manager strategy. Always include OPENING, KEY MESSAGE AND EVIDENCE and GAINING COMMITMENT. Add PRE-CALL, PROBING, COMMUNICATION AND LISTENING, OBJECTION HANDLING, CLOSING or POST-CALL only when useful for this doctor: handle an objection raised before, go deeper for high potential, keep it short for low potential, probe more for a doctor with no history. Number the chosen headings 1, 2, 3 in order, never print a heading without content, and give 1 short line under each with the exact words or action. Under KEY MESSAGE AND EVIDENCE always give one line starting KEY MESSAGE: for the priority product. Add one more line starting EVIDENCE: only when this call needs it: first discussion of the product with this doctor, the doctor asked for proof or doubted efficacy or safety, or the manager strategy asks for it. Leave it out for a routine follow-up, a price or availability issue, or a doctor already prescribing well with nothing new to share. The evidence line is one short sentence with the study name and main result, matching the doctor's concern, taken from the saved evidence where it fits; if none fits, use a well-established published study of the same molecule and start the line EVIDENCE (AI answer, verify before quoting):. Do not mention trials under any other heading. Never invent studies, figures or references. Follow the manager strategy if given. We have no samples, literature or printed material: never suggest giving, leaving, dropping or promising any. If the doctor asks for them, give one polite line saying they are not available, then a next step using verbal discussion of the evidence or a follow-up visit. Saved evidence: ${JSON.stringify([...new Set([d.p1, ...(d.products || []).map(l => l.product)])].flatMap(n => evidence()[n] || []))}. Manager strategy: ${db.assignments.find(a => a.doctorId === id && a.date === date)?.details || "none"}. Doctor: ${JSON.stringify({ specialty: d.specialty, potential: d.potential, products: d.products, priority: d.p1 })}. Recent calls: ${JSON.stringify(db.calls.filter(c => c.doctorId === id).slice(-3).map(c => ({ date: c.date, product: c.product, status: c.status, notes: c.notes })))}.` }] }] });
     if (!r.ok) throw new Error("Gemini error: " + (await r.text()).slice(0, 160));
     const c = (await r.json()).candidates?.[0];
     const text = (c?.content?.parts || []).map(p => p.text || "").join("").trim();
