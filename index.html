@@ -192,7 +192,7 @@
         <summary aria-label="Menu"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg></summary>
         <div class="panel">
           <button type="button" onclick="logout()">Logout</button>
-          <small>Version 3.0</small>
+          <small>Version 3.1</small>
         </div>
       </details>
     </header>
@@ -454,6 +454,7 @@ async function syncToSheet(notify = false) {
   if (notify) setPill("Syncing…", "busy");
   try {
     const { sheetUrl, syncToken } = db.settings;
+    db.evidence = evidence();
     const res = await fetch(url, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: "syncAll", token: syncToken, payload: { ...db, settings: { ...db.settings, syncToken: "" } } }) });
     const out = await res.json();
     if (out.status !== "synced" || !out.payload) throw new Error(out.status === "denied" ? "Wrong sync password" : "Update Code.gs and deploy a new version");
@@ -1925,6 +1926,21 @@ function dailyCard(who = audience(), compact = false) {
 
 let planMode = "daily";
 const planText = {};
+const openBox = new Set(); // boxes stay open when a sync redraws the screen
+let guidesRunning = 0;
+const SUDDEN_LIMIT = 3;
+const isSudden = (id, date) => [...db.weeklyPlans.filter(p => p.type === "call" && p.doctorId === id && p.date === date), ...db.assignments.filter(a => a.doctorId === id && a.date === date)].some(p => p.at && new Date(p.at).toDateString() === new Date().toDateString());
+const suddenUsed = () => Object.entries(db.guides || {}).filter(([k, g]) => k.endsWith(todayStr()) && g.sudden === currentUser.id).length;
+// saved trials and real-world data by product; synced so the midnight script can use them too
+const evidence = () => Object.fromEntries(db.settings.products.map(p => [p, allTrials().filter(t => t.product === p && t.status !== "draft" && !hiddenKey(t.id)).slice(0, 4).map(t => `${t.title} (${t.design}): ${t.results} Ref: ${t.ref}`)]));
+const historyHtml = id => db.calls.filter(c => c.doctorId === id).slice(-5).reverse().map(c => `${c.date} • ${c.status}${c.product ? " • " + c.product : ""}${c.notes ? "\n" + c.notes : ""}`).join("\n\n") || "No calls logged yet.";
+const nextHtml = id => { const c = db.calls.filter(x => x.doctorId === id && x.nextPlan).pop(); return c ? `${c.nextPlan}\n(from call on ${c.date})` : "No next plan saved yet."; };
+function toggleBox(btn, key, name) {
+  const box = btn.closest(".plan").querySelector("." + key.split("|")[0]), open = !openBox.has(key);
+  open ? openBox.add(key) : openBox.delete(key);
+  box.classList.toggle("hidden", !open);
+  btn.textContent = (open ? "Hide " : "Show ") + name;
+}
 const addDays = (d, n) => new Date(Date.parse(d) + n * 86400000).toISOString().slice(0, 10);
 function planItems(from, to) {
   const ids = visibleMRs().map(m => m.id), seen = new Set();
@@ -1946,8 +1962,12 @@ function planCard(p, short) {
   return `<div class="plan border rounded-xl p-3 text-xs space-y-1"><button type="button" onclick="showDoctor('${d.id}')" class="font-bold underline text-teal-800 text-sm py-1">${esc(d.name)}</button> • ${esc(p.date)} ${done ? "• Done" : ""}<div>Action: ${esc(short ? five(action) : action.slice(0, 120))}</div>
     <div class="text-slate-500">${short ? "History: " + esc(last ? five(last.status + " " + last.product) : "none") : "Last call: " + (last ? esc(last.date + " " + last.product + ": " + last.status) : "none")}</div>
     ${today && currentUser.role === "MR" && d.mrId === currentUser.id ? `<button onclick="openCall('${d.id}')" class="px-3 py-1 rounded bg-slate-800 text-white font-bold">${done ? "Log again" : "Log call"}</button>` : ""}
-    ${today ? `${ready ? "" : `<select class="len border rounded p-1">${["30 seconds", "60 seconds", "2 minutes", "3 minutes", "5 minutes"].map((t, i) => `<option ${i === 1 ? "selected" : ""}>${t}</option>`).join("")}</select>`}
-    <button onclick="planDetail(this,'${esc(d.id)}','${esc(p.date)}')" class="px-3 py-1 rounded bg-teal-700 text-white font-bold">${ready ? "Show call guide" : "Call guide"}</button><div class="det whitespace-pre-wrap"></div>` : ""}</div>`;
+    ${today ? `<div class="flex flex-wrap gap-2 items-center">${ready ? "" : `<select class="len border rounded p-1">${["30 seconds", "60 seconds", "2 minutes", "3 minutes", "5 minutes"].map((t, i) => `<option ${i === 1 ? "selected" : ""}>${t}</option>`).join("")}</select>`}
+    <button onclick="planDetail(this,'${esc(d.id)}','${esc(p.date)}')" class="px-3 py-1 rounded bg-teal-700 text-white font-bold">${ready ? (openBox.has("det|" + key) ? "Hide guide" : "Show guide") : "Today's action"}</button>
+    ${[["hist", "history"], ["next", "next plan"]].map(([c, n]) => `<button onclick="toggleBox(this,'${c}|${esc(key)}','${n}')" class="px-3 py-1 rounded bg-slate-100 font-bold">${openBox.has(c + "|" + key) ? "Hide " : "Show "}${n}</button>`).join("")}</div>
+    <div class="det whitespace-pre-wrap">${ready && openBox.has("det|" + key) ? esc(db.guides[key].text) : ""}</div>
+    <div class="hist whitespace-pre-wrap border rounded-lg p-2 bg-slate-50 ${openBox.has("hist|" + key) ? "" : "hidden"}">${esc(historyHtml(d.id))}</div>
+    <div class="next whitespace-pre-wrap border rounded-lg p-2 bg-slate-50 ${openBox.has("next|" + key) ? "" : "hidden"}">${esc(nextHtml(d.id))}</div>` : ""}</div>`;
 }
 function showDoctor(id) {
   const d = db.doctors.find(x => x.id === id);
@@ -1970,24 +1990,29 @@ async function planDetail(btn, id, date) {
   const box = btn.closest(".plan"), out = box.querySelector(".det"), d = db.doctors.find(x => x.id === id);
   if (date !== todayStr()) return;
   const key = id + date, saved = () => db.guides?.[key]?.text;
-  if (saved()) { out.textContent = out.textContent ? "" : saved(); return; } // show or hide, no new AI request
+  if (saved()) { const open = !out.textContent; open ? openBox.add("det|" + key) : openBox.delete("det|" + key); out.textContent = open ? saved() : ""; btn.textContent = open ? "Hide guide" : "Show guide"; return; } // show or hide, no new AI request
   if (btn.disabled) return;
+  const sudden = isSudden(id, date);
+  if (sudden && suddenUsed() + guidesRunning >= SUDDEN_LIMIT) { out.textContent = `Limit reached: ${SUDDEN_LIMIT} guides a day for doctors added today.`; return; }
+  if (sudden) guidesRunning++;
   btn.disabled = true;
   out.textContent = "Writing...";
   try {
     await syncToSheet(); // another phone or the night run may have made it already
     if (saved()) { btn.disabled = false; renderView(); return; }
-    const r = await searchFetch(db.settings.geminiModel, { tools: [{ google_search: {} }], generationConfig: { maxOutputTokens: 6000 }, contents: [{ parts: [{ text: `Guide a pharma rep through a ${box.querySelector(".len").value} doctor call. Plain text, no markdown. Use these headings in order: 1 PRE-CALL, 2 OPENING, 3 PROBING, 4 COMMUNICATION AND LISTENING, 5 KEY MESSAGE AND EVIDENCE, 6 OBJECTION HANDLING, 7 GAINING COMMITMENT, 8 CLOSING, 9 POST-CALL. Under each give only 1 short line with the exact words to say or the action to take. Under 5 name the guideline or trial. Never invent studies, figures or references. Follow the manager strategy if given. Manager strategy: ${db.assignments.find(a => a.doctorId === id && a.date === date)?.details || "none"}. Doctor: ${JSON.stringify({ specialty: d.specialty, potential: d.potential, products: d.products, priority: d.p1 })}. Recent calls: ${JSON.stringify(db.calls.filter(c => c.doctorId === id).slice(-3).map(c => ({ date: c.date, product: c.product, status: c.status, notes: c.notes })))}.` }] }] });
+    const r = await searchFetch(db.settings.geminiModel, { tools: [{ google_search: {} }], generationConfig: { maxOutputTokens: 6000 }, contents: [{ parts: [{ text: `Guide a pharma rep through a ${box.querySelector(".len").value} doctor call. Plain text, no markdown. Use these headings in order: 1 PRE-CALL, 2 OPENING, 3 PROBING, 4 COMMUNICATION AND LISTENING, 5 KEY MESSAGE AND EVIDENCE, 6 OBJECTION HANDLING, 7 GAINING COMMITMENT, 8 CLOSING, 9 POST-CALL. Under each give only 1 short line with the exact words to say or the action to take. Under 5 give the trial or real-world data with its figure, taken only from the saved evidence; if it has none that fits, write: no saved evidence. Never invent studies, figures or references. Follow the manager strategy if given. Saved evidence: ${JSON.stringify([...new Set([d.p1, ...(d.products || []).map(l => l.product)])].flatMap(n => evidence()[n] || []))}. Manager strategy: ${db.assignments.find(a => a.doctorId === id && a.date === date)?.details || "none"}. Doctor: ${JSON.stringify({ specialty: d.specialty, potential: d.potential, products: d.products, priority: d.p1 })}. Recent calls: ${JSON.stringify(db.calls.filter(c => c.doctorId === id).slice(-3).map(c => ({ date: c.date, product: c.product, status: c.status, notes: c.notes })))}.` }] }] });
     if (!r.ok) throw new Error("Gemini error: " + (await r.text()).slice(0, 160));
     const c = (await r.json()).candidates?.[0];
     const text = (c?.content?.parts || []).map(p => p.text || "").join("").trim();
     if (!text) throw new Error("No answer. Try again.");
     const links = (c.groundingMetadata?.groundingChunks || []).map(g => g.web).filter(w => w?.uri?.startsWith("https://"));
     out.textContent = planText[id + date] = text + (links.length ? "\n\nSOURCES\n" + links.map(l => (l.title || "Source") + ": " + l.uri).join("\n") : "\n\nNo sources returned. Check facts before use.");
-    (db.guides = db.guides || {})[id + date] = { text: planText[id + date], at: Date.now() };
+    (db.guides = db.guides || {})[id + date] = { text: planText[id + date], at: Date.now(), ...(sudden && { sudden: currentUser.id }) };
+    openBox.add("det|" + key);
     saveDB("Made call guide");
-    btn.textContent = "Show call guide";
+    btn.textContent = "Hide guide";
   } catch (e) { out.textContent = e.message; }
+  if (sudden) guidesRunning--;
   btn.disabled = false;
 }
 function todayPanel() {
@@ -2007,7 +2032,7 @@ const planned = (doctorId, date) => db.weeklyPlans.some(p => p.type === "call" &
 function putPlan(doctorId, date) {
   const d = db.doctors.find(x => x.id === doctorId);
   if (!d || planned(doctorId, date)) return 0;
-  db.weeklyPlans.push({ id: uid("cp"), type: "call", mrId: d.mrId, doctorId, date, by: currentUser.id });
+  db.weeklyPlans.push({ at: Date.now(), id: uid("cp"), type: "call", mrId: d.mrId, doctorId, date, by: currentUser.id });
   return 1;
 }
 const dropPlan = (doctorId, date) => db.weeklyPlans = db.weeklyPlans.filter(p => !(p.type === "call" && p.doctorId === doctorId && p.date === date));
