@@ -192,7 +192,7 @@
         <summary aria-label="Menu"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg></summary>
         <div class="panel">
           <button type="button" onclick="logout()">Logout</button>
-          <small>Version 3.9</small>
+          <small>Version 4.6</small>
         </div>
       </details>
     </header>
@@ -361,6 +361,8 @@ async function geminiFetch(model, body) {
 
 // Try with Google Search for sources; if Google refuses that, answer without it
 async function searchFetch(model, body) {
+  const free = await geminiFetch("gemini-2.5-flash-lite", body); // free Google Search
+  if (free.ok) return free;
   const r = await geminiFetch(model, body);
   if (r.ok) return r;
   const { tools, ...plain } = body;
@@ -476,7 +478,7 @@ async function syncToSheet(notify = false) {
     setPill("Synced " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), true);
   } catch (e) {
     lastSyncError = e.message;
-    if (e.message === "Wrong sync password") localStorage.removeItem("rb_verified");
+    if (e.message === "Wrong sync password") { localStorage.removeItem("rb_verified"); syncBox(); }
     setPill("Not synced, tap", false);
     if (notify) alert("Sync failed: " + e.message);
   }
@@ -497,7 +499,7 @@ document.getElementById("loginForm").addEventListener("submit", async (e) => {
   const busy = on => { loggingIn = btn.disabled = on; btn.textContent = on ? "Checking…" : "Login"; bar.classList.toggle("hidden", !on); };
   document.getElementById("loginError").classList.add("hidden");
   busy(true);
-  try { await doLogin(); } finally { busy(false); }
+  try { await doLogin(); } finally { busy(false); syncBox(); }
 });
 ["loginUser","loginPin","loginSync"].forEach(i => document.getElementById(i).addEventListener("input", () => document.getElementById("loginError").classList.add("hidden")));
 async function doLogin() {
@@ -517,6 +519,7 @@ async function doLogin() {
   const err = document.getElementById("loginError");
   if (!found) { err.textContent = lastSyncError ? "Login failed. Sync error: " + lastSyncError : "Invalid username or PIN."; err.classList.remove("hidden"); return; }
   err.classList.add("hidden");
+  if (found.role === "MR" && !(await locationGate())) return;
   logAudit("Logged in");
   localStorage.setItem("rb_session", JSON.stringify({ id: found.id, day: new Date().toDateString() }));
   enterApp(found);
@@ -529,6 +532,85 @@ async function doLogin() {
     }
   }
 }
+
+// ===== CALL LOCATION =====
+const NEAR_M = 400, MAX_PLACES = 3;
+const LOC = { AT: ["At location", "#15803d"], NEW: ["New", "#1d4ed8"], AWAY: ["Away", "#6b7280"], NONE: ["No location", "#000000"], WEAK: ["Weak GPS", "#c2410c"] };
+const getPos = () => new Promise(done => navigator.geolocation ? navigator.geolocation.getCurrentPosition(p => done({ p: p.coords }), e => done({ code: e.code }), { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }) : done({ code: 2 }));
+const metres = (a, b) => { const k = Math.PI / 180, x = (b.lng - a.lng) * k * Math.cos((a.lat + b.lat) * k / 2), y = (b.lat - a.lat) * k; return Math.hypot(x, y) * 6371000; };
+const mapUrl = p => `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`;
+// computed when shown, so confirming or deleting a place updates old calls too
+function locState(c) {
+  const st = c.loc?.st || "NONE";
+  if (st !== "NEW" && st !== "AT") return st;
+  const p = db.doctors.find(d => d.id === c.doctorId)?.places?.find(x => x.id === c.loc.place);
+  return !p ? "AWAY" : p.ok ? "AT" : "NEW";
+}
+const badge = (k, text) => `<span style="background:${LOC[k][1]};color:#fff" class="inline-block rounded px-2 py-0.5 text-[11px] font-bold">${text || LOC[k][0]}</span>`;
+const callLoc = c => c.loc ? badge(locState(c)) + (c.loc.lat ? ` <a class="underline text-teal-700" target="_blank" rel="noopener" href="${mapUrl(c.loc)}">Open in Maps</a>` : "") : "";
+async function addLocation(callId) {
+  const g = await getPos(), c = db.calls.find(x => x.id === callId), d = c && db.doctors.find(x => x.id === c.doctorId);
+  if (!d || !g.p) return;
+  const at = { lat: +g.p.latitude.toFixed(6), lng: +g.p.longitude.toFixed(6), acc: Math.round(g.p.accuracy) };
+  let place, st = "WEAK";
+  if (at.acc <= NEAR_M) {
+    d.places = d.places || [];
+    place = d.places.filter(p => metres(p, at) <= NEAR_M).sort((a, b) => metres(a, at) - metres(b, at))[0];
+    if (!place && d.places.length < MAX_PLACES) d.places.push(place = { id: uid("loc"), name: "Location " + (d.places.length + 1), lat: at.lat, lng: at.lng, address: "", ok: false });
+    st = !place ? "AWAY" : place.ok ? "AT" : "NEW";
+  }
+  c.loc = { ...at, st, place: place?.id };
+  saveDB("Saved call location"); renderView();
+  if (place && !place.found) try {
+    const j = await (await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&accept-language=en&lat=${place.lat}&lon=${place.lng}`)).json();
+    const p = db.doctors.find(x => x.id === d.id)?.places?.find(x => x.id === place.id);
+    if (p && j.display_name) { p.found = j.display_name; p.foundCity = j.address?.city || j.address?.town || j.address?.village || ""; saveDB(); }
+  } catch (e) { /* offline: the map point is already saved */ }
+}
+function setPlace(docId, placeId, what, value) {
+  const d = db.doctors.find(x => x.id === docId), p = d?.places?.find(x => x.id === placeId);
+  if (!p) return;
+  if (what === "delete") { if (!confirm("Delete this location?")) return; d.places = d.places.filter(x => x !== p); }
+  else if (what === "ok") p.ok = true;
+  else if (what === "use") { p.address = p.found; d.address = d.address || p.found; d.city = d.city || p.foundCity; }
+  else p[what] = value.trim();
+  saveDB("Updated doctor location"); renderView(); showDoctor(docId);
+}
+function placesHtml(d) {
+  const boss = currentUser.role !== "MR";
+  return `<h4 class="font-bold pt-2">Locations</h4>` + ((d.places || []).map(p => { const go = (what, label) => `<button type="button" onclick="setPlace('${d.id}','${p.id}','${what}')" class="px-2 py-1 rounded bg-slate-200 font-bold">${label}</button>`;
+    return `<div class="border rounded-lg p-2 text-xs space-y-1">${badge(p.ok ? "AT" : "NEW", p.ok ? "Confirmed" : "New, not confirmed")}
+      <input value="${esc(p.name)}" onchange="setPlace('${d.id}','${p.id}','name',this.value)" class="border rounded p-1 w-full" aria-label="Location name" />
+      <input value="${esc(p.address)}" onchange="setPlace('${d.id}','${p.id}','address',this.value)" placeholder="Address" class="border rounded p-1 w-full" />
+      ${p.found && p.found !== p.address ? `<p>Suggested: ${esc(p.found)} (© OpenStreetMap) ${go("use", "Use")}</p>` : ""}
+      <div class="flex gap-2 items-center"><a class="underline text-teal-700 font-bold" target="_blank" rel="noopener" href="${mapUrl(p)}">Open in Maps</a>${boss ? (p.ok ? "" : go("ok", "Confirm")) + go("delete", "Delete") : ""}</div></div>`; }).join("") || '<p class="text-xs">Saved automatically with the first call.</p>');
+}
+let locDay = null;
+function locationSummary() {
+  if (currentUser.role === "MR") return "";
+  const day = locDay || todayStr();
+  return `<div class="card p-4 space-y-2 text-xs"><h3 class="font-extrabold text-sm">Call locations</h3><input type="date" value="${day}" onchange="locDay=this.value;renderView()" class="border rounded-lg p-2" />
+    ${visibleMRs().map(m => { const calls = db.calls.filter(c => c.mrId === m.id && c.date === day); return `<details class="border-t pt-2"><summary><b>${esc(m.name)}</b> ${Object.keys(LOC).map(k => { const n = calls.filter(c => locState(c) === k).length; return n ? badge(k, n + " " + LOC[k][0]) : ""; }).join(" ") || "No calls"}</summary>${calls.map(c => `<p class="py-1"><button type="button" onclick="showDoctor('${c.doctorId}')" class="underline font-bold">${esc(c.doctorName)}</button> ${callLoc(c) || badge("NONE")}</p>`).join("")}</details>`; }).join("")}</div>`;
+}
+// MRs cannot enter without location permission; a slow GPS fix does not block them
+function locationGate() {
+  return new Promise(done => {
+    document.body.insertAdjacentHTML("beforeend", `<div id="locGate" class="fixed inset-0 modal-bg z-50 flex items-center justify-center p-4"><div class="bg-white rounded-2xl p-5 max-w-sm space-y-3 text-sm"><h3 class="font-extrabold text-lg">Please turn on location</h3><p id="locMsg"></p><button id="locTry" class="w-full py-2.5 rounded-xl bg-teal-700 text-white font-bold">Try again</button><button id="locNo" class="w-full py-2 rounded-xl bg-slate-100 font-bold">Cancel</button></div></div>`);
+    const end = ok => { document.getElementById("locGate")?.remove(); done(ok); };
+    const ask = async () => {
+      document.getElementById("locMsg").textContent = "Turn on phone location, then tap Allow. Your location is recorded when you save a call.";
+      const g = await getPos();
+      if (g.p || g.code === 3) return end(true);
+      const m = document.getElementById("locMsg");
+      if (m) m.innerHTML = "Location is off or not allowed.<br>1. Turn on <b>Location</b> in the phone settings.<br>2. Tap the lock icon beside the web address, open <b>Permissions</b> and allow Location. On iPhone: Settings, Privacy, Location Services, Safari.<br>3. Tap <b>Try again</b> (reload the page if it still fails).";
+    };
+    document.getElementById("locTry").onclick = ask;
+    document.getElementById("locNo").onclick = () => end(false);
+    ask();
+  });
+}
+// the sync password box shows only on a phone that is not yet verified
+function syncBox() { const on = !!localStorage.getItem("rb_verified"); ["#loginSync", 'label[for="loginSync"]'].forEach(q => document.querySelector(q).classList.toggle("hidden", on)); }
 
 function enterApp(found, tab) {
   currentUser = found;
@@ -1229,6 +1311,7 @@ const ADV = {
 const tr = (id, product, title, design, disease, purpose, arms, results, safety, ref) => ({ id, group: "trial", product, title, design, disease, purpose, arms, results, safety, ref, adv: ADV[id] });
 const TRIALS = [
   tr("tr_freedom", R, "FREEDOM", "Phase 3, randomised, double-blind, placebo-controlled, 3 years", "Postmenopausal osteoporosis", "Does denosumab 60 mg prevent fractures?", "7,868 women: denosumab 60 mg every 6 months vs placebo", "Denosumab vs placebo\nNew vertebral fracture: 2.3% vs 7.2% (68% lower)\nHip fracture: 0.7% vs 1.2% (40% lower)\nNon-vertebral fracture: 6.5% vs 8.0% (20% lower)", "Eczema more common.", "Cummings SR et al. N Engl J Med 2009;361:756-765"),
+  tr("tr_chawla", X, "Chawla (GCTB)", "Open-label phase 2, interim analysis", "Giant cell tumour of bone (GCTB)", "Safety and effect in unresectable or high-morbidity GCTB", "Denosumab 120 mg every 4 weeks, extra doses days 8 and 15", "GCTB, unsalvageable: 163 of 169 (96%) without progression, median 13 months\nGCTB, surgery planned: 74 of 100 (74%) had no surgery", "Low calcium, jaw osteonecrosis; high calcium after stopping.", "Chawla S et al. Lancet Oncol 2013;14:901-908"),
   tr("tr_stopeck", X, "Stopeck (breast cancer)", "Landmark Phase 3, randomised, double-blind", "Advanced breast cancer with bone metastases", "Delay skeletal events (fracture, bone radiation or surgery, cord compression) vs zoledronic acid", "2,046 patients: denosumab 120 mg SC (1,026) vs zoledronic acid 4 mg IV (1,020), every 4 weeks", "Denosumab vs zoledronic acid\nHad a skeletal event: 30.7% vs 36.5%\nFirst event risk: 18% lower (HR 0.82)\nFirst and repeat events: 23% lower\nMedian time to event: not reached vs 26.4 months", "Low calcium; jaw osteonecrosis 2.0%.", "Stopeck AT et al. J Clin Oncol 2010;28:5132-5139"),
   tr("tr_decide", R, "DECIDE", "Phase 3, randomised, double-blind, double-dummy, 12 months", "Postmenopausal women with low bone density", "Compare bone density gain with alendronate", "1,189 women: denosumab 60 mg every 6 months (594) vs alendronate 70 mg weekly (595)", "Denosumab vs alendronate\nTotal hip BMD gain: 3.5% vs 2.6% (P<0.0001)\nDistal third radius: 1.1% vs 0.6%", "Serious adverse events 5.7% vs 6.3%.", "Brown JP et al. J Bone Miner Res 2009"),
   tr("tr_fizazi", X, "Fizazi (prostate cancer)", "Phase 3, randomised, double-blind", "Castration-resistant prostate cancer with bone metastases", "Delay skeletal events vs zoledronic acid", "1,904 men randomised: denosumab 120 mg (950 analysed) vs zoledronic acid 4 mg (951), every 4 weeks", "Denosumab vs zoledronic acid\nMedian time to first event: 20.7 vs 17.1 months (HR 0.82)\nHad a skeletal event: 36% vs 41%", "Low calcium 13%; jaw osteonecrosis 2%.", "Fizazi K et al. Lancet 2011;377:813-822"),
@@ -1678,8 +1761,10 @@ function saveCall() {
   const data = { product: items.map(i => i.product).join(", "), items, status: qc.status, notes };
   const old = qc.edit && db.calls.find(x => x.id === qc.edit);
   if (old) Object.assign(old, data); // the call keeps its original date
-  else db.calls.push({ id: uid("call"), mrId: currentUser.id, doctorId: qc.id, doctorName: d.name || "Doctor", date: todayStr(), ...data, nextPlan: "" });
+  const callId = old ? null : uid("call");
+  if (!old) db.calls.push({ id: callId, mrId: currentUser.id, doctorId: qc.id, doctorName: d.name || "Doctor", date: todayStr(), ...data, nextPlan: "" });
   closeCall(); saveDB(old ? "Edited call" : "Logged call"); renderView();
+  if (callId) addLocation(callId);
 }
 
 // CALL LOGGER: search a doctor, or tap one from today's plan
@@ -1938,7 +2023,7 @@ const SUDDEN_LIMIT = 3;
 const isSudden = (id, date) => [...db.weeklyPlans.filter(p => p.type === "call" && p.doctorId === id && p.date === date), ...db.assignments.filter(a => a.doctorId === id && a.date === date)].some(p => p.at && new Date(p.at).toDateString() === new Date().toDateString());
 const suddenUsed = () => Object.entries(db.guides || {}).filter(([k, g]) => k.endsWith(todayStr()) && g.sudden === currentUser.id).length;
 // saved trials and real-world data by product; synced so the midnight script can use them too
-const evidence = () => Object.fromEntries(db.settings.products.map(p => [p, allTrials().filter(t => t.product === p && t.status !== "draft" && !hiddenKey(t.id)).slice(0, 4).map(t => `${t.title} (${t.design}): ${t.results} Ref: ${t.ref}`)]));
+const evidence = () => Object.fromEntries(db.settings.products.map(p => [p, allTrials().sort((a, b) => (String(b.id).startsWith("tr_pm_") ? b.u || 1 : 0) - (String(a.id).startsWith("tr_pm_") ? a.u || 1 : 0)).filter(t => t.product === p && t.status !== "draft" && !hiddenKey(t.id)).slice(0, 6).map(t => `${t.title} (${t.design}): ${t.results} Ref: ${t.ref}`)]));
 function showDoctor(id) {
   const d = db.doctors.find(x => x.id === id);
   if (!d) return;
@@ -1951,8 +2036,9 @@ function showDoctor(id) {
     ${d.address ? `<a class="underline text-teal-700" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(d.address + " " + (d.city || ""))}">Open in Maps</a>` : ""}
     ${row("City", d.city)}${row("Disease treated", d.disease)}${row("Profile", d.profile)}
     ${productSummary(d)}
+    ${placesHtml(d)}
     <h4 class="font-bold pt-2">History (${calls.length})</h4>
-    ${calls.map(c => `<div class="border rounded-lg p-2 text-xs bg-slate-50"><b>${esc(c.date)}</b> • ${esc(c.status)}${c.product ? " • " + esc(c.product) : ""}${c.notes ? `<div>${esc(c.notes)}</div>` : ""}${c.nextPlan ? `<div><b>Next:</b> ${esc(c.nextPlan)}</div>` : ""}</div>`).join("") || "<p>No calls logged yet.</p>"}
+    ${calls.map(c => `<div class="border rounded-lg p-2 text-xs bg-slate-50"><b>${esc(c.date)}</b> • ${esc(c.status)}${c.product ? " • " + esc(c.product) : ""}${c.notes ? `<div>${esc(c.notes)}</div>` : ""}<div>${callLoc(c)}</div>${c.nextPlan ? `<div><b>Next:</b> ${esc(c.nextPlan)}</div>` : ""}</div>`).join("") || "<p>No calls logged yet.</p>"}
     <div class="flex gap-2 pt-2"><button onclick="document.getElementById('docInfo').remove();openDoctor('${d.id}')" class="flex-1 py-2.5 rounded-xl bg-teal-700 text-white font-bold">Edit</button><button onclick="document.getElementById('docInfo').remove()" class="px-5 py-2.5 rounded-xl bg-slate-100 font-bold">Close</button></div>
   </div></div>`);
 }
@@ -1972,7 +2058,11 @@ const withEvidence = (d, text) => noEmptySteps(text);
 // full saved trials, closed by default, for study outside the call guide
 function trialsBox(d) {
   const all = evidence(), products = [...new Set([d.p1, ...(d.products || []).map(l => l.product)].filter(Boolean))].slice(0, 3);
-  const body = products.filter(p => all[p]?.length).map(p => p + "\n" + all[p].slice(0, 2).join("\n\n")).join("\n\n");
+  // joint trials are hidden for skin doctors
+  // latest papers show only to the speciality they were found for
+  const mine = t => { const k = (t.match(/^Latest for (\w{5})/) || [])[1]; return !k || new RegExp({ Derma: "derm|skin", Rheum: "rheum", Gastr: "gastro", Ortho: "ortho", Endoc: "endocrin", Oncol: "onco|h(a)?ematol" }[k], "i").test(d.specialty || ""); };
+  const fits = p => (all[p] || []).filter(mine).filter(t => !/ortho/i.test(d.specialty || "") || !/120mg/.test(p) || /GCTB/.test(t)).filter(t => !/derm|skin/i.test(d.specialty || "") || !/ACR\d|DAS28|arthritis/i.test(t));
+  const body = products.filter(p => fits(p).length).map(p => p + "\n" + fits(p).slice(0, 2).join("\n\n")).join("\n\n");
   return body ? `<details><summary class="font-bold text-teal-800 cursor-pointer py-1">Show trials</summary><div class="whitespace-pre-wrap">${esc(body)}</div></details>` : "";
 }
 function planCard(p, short) {
@@ -1982,7 +2072,7 @@ function planCard(p, short) {
   const done = calls.some(c => c.date === p.date);
   const strat = db.assignments.find(a => a.doctorId === d.id && a.date === p.date);
   const action = strat?.details || (last?.items || []).map(i => i.commitment).filter(Boolean).join("; ") || "Discuss " + (d.p1 || d.products?.[0]?.product || "priority product");
-  const key = d.id + p.date, today = p.date === todayStr(), ready = today && db.guides?.[key]?.text;
+  const key = d.id + p.date, today = p.date === todayStr(), ready = today && db.guides?.[key]?.v === 2;
   return `<div class="plan border rounded-xl p-3 text-xs space-y-1"><button type="button" onclick="showDoctor('${d.id}')" class="font-bold underline text-teal-800 text-sm py-1">${esc(d.name)}</button> • ${esc(p.date)} ${done ? "• Done" : ""}<div>Action: ${esc(short ? five(action) : action.slice(0, 120))}</div>
     <div class="text-slate-500">${short ? "History: " + esc(last ? five(last.status + " " + last.product) : "none") : "Last call: " + (last ? esc(last.date + " " + last.product + ": " + last.status) : "none")}</div>
     ${today && currentUser.role === "MR" && d.mrId === currentUser.id ? `<button onclick="openCall('${d.id}')" class="px-3 py-1 rounded bg-slate-800 text-white font-bold">${done ? "Log again" : "Log call"}</button>` : ""}
@@ -1990,10 +2080,24 @@ function planCard(p, short) {
     <button onclick="planDetail(this,'${esc(d.id)}','${esc(p.date)}')" class="px-3 py-1 rounded bg-teal-700 text-white font-bold">${ready ? (openBox.has("det|" + key) ? "Hide guide" : "Show guide") : "Today's action"}</button></div>
     <div class="det whitespace-pre-wrap">${ready && openBox.has("det|" + key) ? esc(withEvidence(d, db.guides[key].text)) : ""}</div>${trialsBox(d)}` : ""}</div>`;
 }
+async function research(d) {
+  const product = d.p1 || d.products?.[0]?.product;
+  if (!product) return null;
+  const key = ("search_" + d.specialty + "_" + d.disease + "_" + product).toLowerCase().replace(/[^a-z0-9]+/g, "-") + "_" + todayStr();
+  if (db.guides?.[key]) return db.guides[key];
+  try {
+    const r = await geminiFetch("gemini-2.5-flash-lite", { tools: [{ google_search: {} }], contents: [{ parts: [{ text: "Using Google Search, list the latest evidence on " + product + " for the approved disease that a " + (d.specialty || "general") + " doctor treats" + (d.disease ? " (" + d.disease + ")" : "") + ": newest trial, guideline recommendation, real-world data and safety update. One short line each with year, dose and source. Approved uses only. Never invent figures." }] }] });
+    if (!r.ok) return null;
+    const c = (await r.json()).candidates?.[0];
+    const links = (c?.groundingMetadata?.groundingChunks || []).map(g => g.web).filter(w => w?.uri).slice(0, 5).map(w => (w.title || "Source") + ": " + w.uri);
+    if (!links.length) return null;
+    return (db.guides = db.guides || {})[key] = { text: c.content.parts.map(p => p.text || "").join("").slice(0, 2500), links, at: Date.now() };
+  } catch (e) { return null; }
+}
 async function planDetail(btn, id, date) {
   const box = btn.closest(".plan"), out = box.querySelector(".det"), d = db.doctors.find(x => x.id === id);
   if (date !== todayStr()) return;
-  const key = id + date, saved = () => db.guides?.[key]?.text;
+  const key = id + date, saved = () => db.guides?.[key]?.v === 2 ? db.guides[key].text : "";
   if (saved()) { const open = !out.textContent; open ? openBox.add("det|" + key) : openBox.delete("det|" + key); out.textContent = open ? withEvidence(d, saved()) : ""; btn.textContent = open ? "Hide guide" : "Show guide"; return; } // show or hide, no new AI request
   if (btn.disabled) return;
   const sudden = isSudden(id, date);
@@ -2004,14 +2108,14 @@ async function planDetail(btn, id, date) {
   try {
     await syncToSheet(); // another phone or the night run may have made it already
     if (saved()) { btn.disabled = false; renderView(); return; }
-    const r = await searchFetch(db.settings.geminiModel, { tools: [{ google_search: {} }], generationConfig: { maxOutputTokens: 6000 }, contents: [{ parts: [{ text: `Guide a pharma rep through a ${box.querySelector(".len").value} doctor call. Plain text, no markdown. Choose the steps for THIS doctor from specialty, potential, products, recent calls and manager strategy. Always include OPENING, KEY MESSAGE AND EVIDENCE and GAINING COMMITMENT. Add PRE-CALL, PROBING, COMMUNICATION AND LISTENING, OBJECTION HANDLING, CLOSING or POST-CALL only when useful for this doctor: handle an objection raised before, go deeper for high potential, keep it short for low potential, probe more for a doctor with no history. Number the chosen headings 1, 2, 3 in order, never print a heading without content, and give 1 short line under each with the exact words or action. Under KEY MESSAGE AND EVIDENCE always give one line starting KEY MESSAGE: for the priority product. Add one more line starting EVIDENCE: only when this call needs it: first discussion of the product with this doctor, the doctor asked for proof or doubted efficacy or safety, or the manager strategy asks for it. Leave it out for a routine follow-up, a price or availability issue, or a doctor already prescribing well with nothing new to share. The evidence line is one short sentence with the study name and main result, matching the doctor's concern, taken from the saved evidence where it fits; if none fits, use a well-established published study of the same molecule and start the line EVIDENCE (AI answer, verify before quoting):. Do not mention trials under any other heading. Never invent studies, figures or references. Follow the manager strategy if given. We have no samples, literature or printed material: never suggest giving, leaving, dropping or promising any. If the doctor asks for them, give one polite line saying they are not available, then a next step using verbal discussion of the evidence or a follow-up visit. Saved evidence: ${JSON.stringify([...new Set([d.p1, ...(d.products || []).map(l => l.product)])].flatMap(n => evidence()[n] || []))}. Manager strategy: ${db.assignments.find(a => a.doctorId === id && a.date === date)?.details || "none"}. Doctor: ${JSON.stringify({ specialty: d.specialty, potential: d.potential, products: d.products, priority: d.p1 })}. Recent calls: ${JSON.stringify(db.calls.filter(c => c.doctorId === id).slice(-3).map(c => ({ date: c.date, product: c.product, status: c.status, notes: c.notes })))}.` }] }] });
+    const found = await research(d);
+    const r = await geminiFetch(db.settings.geminiModel, { generationConfig: { maxOutputTokens: 6000 }, contents: [{ parts: [{ text: `Guide a pharma rep through a ${box.querySelector(".len").value} doctor call. Plain text, no markdown. SPECIALTY RULE, stricter than anything else: discuss only an approved use that this doctor specialty treats. Approved uses of the originator molecules: adalimumab: RA, psoriatic arthritis, ankylosing spondylitis, Crohn disease, ulcerative colitis, psoriasis, hidradenitis suppurativa, uveitis. upadacitinib: RA, psoriatic arthritis, ankylosing spondylitis, Crohn disease, ulcerative colitis, atopic dermatitis. tofacitinib: RA, psoriatic arthritis, ankylosing spondylitis, ulcerative colitis, no skin disease. rituximab: lymphoma, CLL, RA, GPA and MPA, pemphigus vulgaris. denosumab: 60 mg osteoporosis, 120 mg bone metastases and giant cell tumour. bevacizumab: cancers. filgrastim: neutropenia. A dermatologist is told only about skin disease and psoriatic arthritis, never about RA. Use saved evidence only when it studies that same disease. If none of the products has an approved use for this specialty, say so under KEY MESSAGE and do not promote it. ORTHOPAEDIC doctors have two separate uses: osteoporosis with denosumab 60 mg every 6 months, and giant cell tumour of bone (GCTB) with denosumab 120 mg. Never mix the two strengths. For GCTB: adults and skeletally mature adolescents whose tumour is unresectable or where surgery would cause severe morbidity; 120 mg every 4 weeks with extra 120 mg doses on days 8 and 15 of the first month; calcium and vitamin D; safety points are low calcium, jaw osteonecrosis, high calcium or multiple vertebral fractures after stopping, and not in pregnancy. Choose GCTB or osteoporosis from the doctor profile, products and recent calls. Choose the steps for THIS doctor from specialty, potential, products, recent calls and manager strategy. Always include OPENING, KEY MESSAGE AND EVIDENCE and GAINING COMMITMENT. Add PRE-CALL, PROBING, COMMUNICATION AND LISTENING, OBJECTION HANDLING, CLOSING or POST-CALL only when useful for this doctor: handle an objection raised before, go deeper for high potential, keep it short for low potential, probe more for a doctor with no history. Number the chosen headings 1, 2, 3 in order, never print a heading without content, and give 1 short line under each with the exact words or action. Under KEY MESSAGE AND EVIDENCE always give one line starting KEY MESSAGE: for the priority product. Add one more line starting EVIDENCE: only when this call needs it: first discussion of the product with this doctor, the doctor asked for proof or doubted efficacy or safety, or the manager strategy asks for it. Leave it out for a routine follow-up, a price or availability issue, or a doctor already prescribing well with nothing new to share. The evidence line is one short sentence with the study name and main result, matching the doctor's concern, taken from the saved evidence where it fits; if none fits, use a well-established published study of the same molecule and start the line EVIDENCE (AI answer, verify before quoting):. Do not mention trials under any other heading. Never invent studies, figures or references. Follow the manager strategy if given. We have no samples, literature or printed material: never suggest giving, leaving, dropping or promising any. If the doctor asks for them, give one polite line saying they are not available, then a next step using verbal discussion of the evidence or a follow-up visit. Saved evidence: ${JSON.stringify([...new Set([d.p1, ...(d.products || []).map(l => l.product)])].flatMap(n => evidence()[n] || []))}. Manager strategy: ${db.assignments.find(a => a.doctorId === id && a.date === date)?.details || "none"}. Doctor: ${JSON.stringify({ specialty: d.specialty, potential: d.potential, products: d.products, priority: d.p1, disease: d.disease, profile: d.profile, hospital: d.hospital })}. Recent calls: ${JSON.stringify(db.calls.filter(c => c.doctorId === id).slice(-3).map(c => ({ date: c.date, product: c.product, status: c.status, notes: c.notes })))}.${found ? " Today search results, use for EVIDENCE when they fit this doctor: " + found.text : ""}` }] }] });
     if (!r.ok) throw new Error("Gemini error: " + (await r.text()).slice(0, 160));
     const c = (await r.json()).candidates?.[0];
     const text = (c?.content?.parts || []).map(p => p.text || "").join("").trim();
     if (!text) throw new Error("No answer. Try again.");
-    const links = (c.groundingMetadata?.groundingChunks || []).map(g => g.web).filter(w => w?.uri?.startsWith("https://"));
-    planText[id + date] = text + (links.length ? "\n\nSOURCES\n" + links.map(l => (l.title || "Source") + ": " + l.uri).join("\n") : "\n\nNo sources returned. Check facts before use.");
-    (db.guides = db.guides || {})[id + date] = { text: planText[id + date], at: Date.now(), ...(sudden && { sudden: currentUser.id }) };
+    planText[id + date] = text + (found ? "\n\nSOURCES\n" + found.links.join("\n") : "\n\nNo sources returned. Check facts before use.");
+    (db.guides = db.guides || {})[id + date] = { text: planText[id + date], v: 2, at: Date.now(), ...(sudden && { sudden: currentUser.id }) };
     out.textContent = withEvidence(d, planText[id + date]);
     openBox.add("det|" + key);
     saveDB("Made call guide");
@@ -2313,7 +2417,7 @@ function viewReview() {
   const list = (title, rows, tick) => `<details class="card p-4" ${tick ? "open" : ""}><summary class="font-extrabold">${title} (${rows.length})</summary>${rows.map(x => `<label class="flex gap-2 items-center border-t py-2 text-sm">${tick ? `<input type="checkbox" ${rvPick.has(x.d.id) ? "checked" : ""} onchange="this.checked ? rvPick.add('${x.d.id}') : rvPick.delete('${x.d.id}')" />` : ""}<span><b>${esc(x.d.name)}</b> <span class="text-xs text-slate-500">${esc([x.d.city, x.d.potential, currentUser.role === "MR" ? "" : db.users.find(u => u.id === x.d.mrId)?.name].filter(Boolean).join(" • "))} • ${x.n ? x.n + " visit(s)" : "last visit: " + (x.last || "never")}</span></span></label>`).join("")}</details>`;
   const stat = (label, value, note) => `<div class="card p-4"><div class="text-xs text-slate-500">${label}</div><div class="text-2xl font-extrabold text-teal-700">${value}</div><div class="text-[11px] text-slate-500">${note}</div></div>`;
   const team = currentUser.role !== "MR" && planMr === "ALL" ? `<div class="card p-4 overflow-x-auto"><h3 class="font-extrabold mb-2">MR comparison</h3><table class="w-full text-xs text-left"><tr><th class="p-1">MR</th><th class="p-1">Reach</th><th class="p-1">Freq.</th><th class="p-1">Plan done</th></tr>${visibleMRs().map(m => { const x = reviewData([m.id]); return `<tr class="border-t"><td class="p-1">${esc(m.name)}</td><td class="p-1">${x.reach}% (${x.reached}/${x.total})</td><td class="p-1">${x.freq}</td><td class="p-1">${x.completion === null ? "-" : x.completion + "%"}</td></tr>`; }).join("")}</table></div>` : "";
-  return `<div class="space-y-4"><div class="card p-3 space-y-2">
+  return `<div class="space-y-4">${locationSummary()}<div class="card p-3 space-y-2">
     <div class="flex flex-wrap gap-2 items-center">${chip(rvType === "week", "Weekly review", "rvType='week';rvRange('week');renderView()")}${chip(rvType === "month", "Monthly review", "rvType='month';rvRange('month');renderView()")}${mrSelect()}</div>
     <div class="flex flex-wrap gap-2">${chip(false, rvType === "week" ? "This week" : "This month", `rvRange('${rvType}');renderView()`)}${chip(false, rvType === "week" ? "Last week" : "Last month", `rvRange('${rvType}',true);renderView()`)}</div>
     <div class="grid grid-cols-2 gap-2 text-xs font-bold"><label>From<input type="date" value="${rvFrom}" onchange="if(this.value){rvFrom=this.value;if(rvTo<rvFrom)rvTo=rvFrom;renderView()}" class="border rounded-lg p-2 w-full" /></label><label>To<input type="date" value="${rvTo}" onchange="if(this.value){rvTo=this.value;if(rvFrom>rvTo)rvFrom=rvTo;renderView()}" class="border rounded-lg p-2 w-full" /></label></div></div>
@@ -2364,10 +2468,12 @@ function viewHistory() {
 const SESSION = "rb_session";
 const sessionDay = () => new Date().toDateString();
 function readSession() { try { return JSON.parse(localStorage.getItem(SESSION) || "null"); } catch { return null; } }
-function restoreSession() {
+async function restoreSession() {
+  syncBox();
   const s = readSession();
   const user = s && s.day === sessionDay() && db.users.find(u => u.id === s.id && u.active !== false);
   if (!user || !localStorage.getItem("rb_verified")) return;
+  if (user.role === "MR" && !(await locationGate())) return;
   enterApp(user, s.tab);
   syncToSheet();
 }
