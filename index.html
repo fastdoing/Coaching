@@ -224,7 +224,7 @@ body #navBar button.tab-active{background:linear-gradient(180deg,#14907f,#0f6b63
         <summary aria-label="Menu"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg></summary>
         <div class="panel">
           <button type="button" onclick="logout()">Logout</button>
-          <small>Version 5.2</small>
+          <small>Version 5.4</small>
         </div>
       </details>
     </header>
@@ -687,7 +687,11 @@ async function drawMap() {
   const box = document.getElementById("callMap"); if (!box || box.dataset.drawn) return;
   box.dataset.drawn = "1"; if (map) map.remove();
   map = L.map(box).setView([30.2, 71.5], 6);
-  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "© OpenStreetMap", maxZoom: 19 }).addTo(map);
+  if (location.protocol === "file:") box.insertAdjacentHTML("beforebegin", `<p class="font-bold text-amber-800">The map only works from the app's web address, not a saved file.</p>`);
+  const mapKey = db.settings.mapKey;
+  if (mapKey) L.tileLayer("https://maps.geoapify.com/v1/tile/osm-bright/{z}/{x}/{y}.png?apiKey=" + encodeURIComponent(mapKey),
+    { attribution: 'Powered by <a href="https://www.geoapify.com/">Geoapify</a> | © OpenStreetMap contributors', maxZoom: 19, referrerPolicy: "strict-origin-when-cross-origin" }).addTo(map);
+  else box.insertAdjacentHTML("beforebegin", `<p class="card p-3 font-bold text-amber-800">The map background needs a free key. Admin: Settings, Map key.</p>`);
   const points = locShown.filter(x => x.c.loc?.lat).map(x => {
     const at = [x.c.loc.lat, x.c.loc.lng], colour = LOC[locState(x.c)][1];
     L.circleMarker(at, { radius: 9, color: "#fff", weight: 2, fillColor: colour, fillOpacity: 1 }).addTo(map)
@@ -2174,6 +2178,8 @@ function viewSettings() {
     <input id="sSheet" value="${esc(db.settings.sheetUrl)}" placeholder="Google Apps Script Web App URL" class="w-full border rounded-xl p-2.5 text-sm" />
     <input id="sToken" type="password" value="${esc(db.settings.syncToken)}" placeholder="Sync password (same as SYNC_TOKEN)" class="w-full border rounded-xl p-2.5 text-sm" />
     ${productPanel()}
+    <label class="block text-sm font-bold">Map key (free, from geoapify.com)
+      <input id="sMap" value="${esc(db.settings.mapKey || "")}" class="w-full border rounded-xl p-2.5 font-normal" /></label>
     <textarea id="sProds" rows="6" class="w-full border rounded-xl p-2.5 text-sm">${esc(db.settings.products.join("\n"))}</textarea>
     <label class="block text-sm font-bold">Holidays (one date per line, YYYY-MM-DD)
       <input type="date" class="w-full border rounded-xl p-2.5 my-1" onchange="const b=document.getElementById('sHol'); if(this.value && !b.value.includes(this.value)) b.value=(b.value.trim()+'\n'+this.value).trim(); this.value=''" />
@@ -2199,7 +2205,7 @@ function addProduct() {
   (db.settings.catalog = db.settings.catalog || []).push({ name, generic: v("pGen"), strength: v("pStr"), form: v("pForm"), pack: v("pPack"), uses: v("pUses") });
   saveDB("Added product " + name); renderView(); alert("Product added: " + name);
 }
-function saveSettings() { db.settings.keepDays = Math.max(30, Number(document.getElementById("sKeep").value) || 90); db.settings.geminiKey = document.getElementById("sKey").value.trim(); db.settings.geminiModel = document.getElementById("sModel").value; db.settings.sheetUrl = document.getElementById("sSheet").value.trim(); db.settings.syncToken = document.getElementById("sToken").value.trim(); db.settings.products = document.getElementById("sProds").value.split("\n").map(s=>s.trim()).filter(Boolean); db.settings.holidays = document.getElementById("sHol").value.split("\n").map(s=>s.trim()).filter(s=>/^\d{4}-\d{2}-\d{2}$/.test(s)).sort(); saveDB("Updated settings"); alert("Saved!"); }
+function saveSettings() { db.settings.mapKey = document.getElementById("sMap").value.trim(); db.settings.keepDays = Math.max(30, Number(document.getElementById("sKeep").value) || 90); db.settings.geminiKey = document.getElementById("sKey").value.trim(); db.settings.geminiModel = document.getElementById("sModel").value; db.settings.sheetUrl = document.getElementById("sSheet").value.trim(); db.settings.syncToken = document.getElementById("sToken").value.trim(); db.settings.products = document.getElementById("sProds").value.split("\n").map(s=>s.trim()).filter(Boolean); db.settings.holidays = document.getElementById("sHol").value.split("\n").map(s=>s.trim()).filter(s=>/^\d{4}-\d{2}-\d{2}$/.test(s)).sort(); saveDB("Updated settings"); alert("Saved!"); }
 
 function workWeek() {
   const d = new Date(), day = d.getDay();
