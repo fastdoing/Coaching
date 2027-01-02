@@ -224,7 +224,7 @@ body #navBar button.tab-active{background:linear-gradient(180deg,#14907f,#0f6b63
         <summary aria-label="Menu"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg></summary>
         <div class="panel">
           <button type="button" onclick="logout()">Logout</button>
-          <small>Version 5.4</small>
+          <small>Version 5.7</small>
         </div>
       </details>
     </header>
@@ -307,8 +307,16 @@ let db = applyPreset( (() => {
 let currentUser = null;
 let activeTab = "";
 let assignSub = "RM";
+let openFilter = "";
+function tick(k, v, on) {
+  const list = (filters[k] === "ALL" ? [] : filters[k]).filter(x => x !== v);
+  if (on) list.push(v);
+  filters[k] = list.length ? list : "ALL";
+  openFilter = k; renderView();
+}
+function clearFilters() { ["mrId", "city", "specialty", "product", "competitor", "potential", "colorMode"].forEach(k => filters[k] = "ALL"); filters.name = ""; openFilter = ""; renderView(); }
 let filters = {
-  mrId: "ALL", city: "ALL", product: "ALL", competitor: "ALL",
+  mrId: "ALL", city: "ALL", specialty: "ALL", product: "ALL", competitor: "ALL",
   potential: "ALL", colorMode: "ALL", cadence: "MONTHLY", minPacks: 1, maxPacks: 100000
 };
 
@@ -579,7 +587,7 @@ function locState(c) {
   return !p ? "AWAY" : p.ok ? "AT" : st;
 }
 // Admin sees everything; others see the last 90 days (nothing is deleted)
-const inWindow = c => currentUser.role === "ADMIN" || c.date >= addDays(todayStr(), -(db.settings.keepDays || 90));
+const inWindow = c => currentUser.role === "ADMIN" || !isInactive(c.doctorId) && c.date >= addDays(todayStr(), -(db.settings.keepDays || 90));
 let histFrom = "", histTo = "";
 function openHistory(id) {
   const d = db.doctors.find(x => x.id === id); if (!d) return;
@@ -642,13 +650,17 @@ const matching = (rows, f) => rows.filter(x => x.name.toLowerCase().includes(f.n
 const dateBox = (label, target, value) => `<label class="font-bold">${label}<input type="date" value="${value}" onchange="${target}=this.value;renderView()" class="border rounded-lg p-2 w-full" /></label>`;
 const callLine = x => `<div class="border rounded-lg p-2"><button type="button" onclick="showDoctor('${x.c.doctorId}')" class="underline font-bold">${esc(x.name)}</button> • ${esc(x.specialty)} • ${esc(x.c.date)} • ${esc(x.mr)}<div>${esc(x.status)} • ${esc(x.product)}</div>${x.c.notes ? `<div>${esc(x.c.notes)}</div>` : ""}${stamp(x.c)}<div>${callLoc(x.c) || badge("NONE")}</div></div>`;
 function callHistory() {
-  if (currentUser.role === "MR") return "";
-  histShown = matching(historyRows(), hist);
-  return `<div class="card p-4 space-y-2 text-xs"><h3 class="font-extrabold text-sm">Call history (${histShown.length})</h3>
+  const mine = currentUser.role === "MR";
+  const rows = historyRows().filter(x => !mine || x.c.mrId === currentUser.id);
+  histShown = matching(rows, hist);
+  const now = rows.filter(x => x.c.date === todayStr());
+  return `<details class="card p-4 text-xs" ${histOpen ? "open" : ""} ontoggle="histOpen=this.open"><summary class="font-extrabold text-sm">${mine ? "My call history" : "Call history"} (${histShown.length})</summary><div class="space-y-2 pt-2">
+    <p class="font-bold">Today: ${now.length} calls ${Object.keys(LOC).map(k => { const n = now.filter(x => locState(x.c) === k).length; return n ? badge(k, n) : ""; }).join(" ")}</p>
+    <button onclick="hist.from=hist.to=todayStr();renderView()" class="px-3 py-1 rounded-lg bg-slate-200 font-bold">Today</button>
     ${searchBox("hName", "Search doctor name", hist.name, "hist.name")}
     <div class="grid grid-cols-2 gap-2">${dateBox("From", "hist.from", hist.from)}${dateBox("To", "hist.to", hist.to)}</div>
     <button onclick="downloadHistory()" class="px-3 py-1 rounded-lg bg-teal-700 text-white font-bold">Download Excel</button>
-    ${histShown.slice(0, 100).map(callLine).join("") || "<p>No calls found.</p>"}</div>`;
+    ${histShown.slice(0, 100).map(callLine).join("") || "<p>No calls found.</p>"}</div></details>`;
 }
 function downloadHistory() {
   if (!histShown.length) return alert("No calls to download.");
@@ -667,7 +679,7 @@ function viewLocations() {
   const all = matching(historyRows(), locf); locShown = all.filter(x => !locf.mr || x.c.mrId === locf.mr);
   const mrChip = (id, name) => { const own = all.filter(x => !id || x.c.mrId === id); return `<button onclick="locf.mr='${id}';renderView()" class="border rounded-lg p-2 text-left ${locf.mr === id ? "bg-teal-100" : ""}"><b>${esc(name)}</b> (${own.length}) ${Object.keys(LOC).map(k => { const n = own.filter(x => locState(x.c) === k).length; return n ? badge(k, n) : ""; }).join(" ")}</button>`; };
   setTimeout(drawMap, 0);
-  const waiting = db.doctors.filter(d => mrs.some(m => m.id === d.mrId) && (!locf.mr || d.mrId === locf.mr)).flatMap(d => (d.places || []).filter(p => !p.ok).map(p => ({ d, p })));
+  const waiting = liveDocs().filter(d => mrs.some(m => m.id === d.mrId) && (!locf.mr || d.mrId === locf.mr)).flatMap(d => (d.places || []).filter(p => !p.ok).map(p => ({ d, p })));
   const act = (w, what, label, cls) => `<button onclick="setPlace('${w.d.id}','${w.p.id}','${what}')" class="px-3 py-1.5 rounded-lg font-bold ${cls}">${label}</button>`;
   return `<div class="space-y-3 text-xs"><details class="card p-3" ${waiting.length ? "open" : ""}><summary class="font-extrabold text-sm">Pending approvals (${waiting.length})</summary>${waiting.map(w => `<div class="border-t py-2 space-y-1"><button type="button" onclick="showDoctor('${w.d.id}')" class="underline font-bold">${esc(w.d.name)}</button> • ${esc(w.p.name)} • ${esc(mrs.find(m => m.id === w.d.mrId)?.name || "")}<p>${esc(w.p.address || w.p.found || "Address not available")}</p><div class="flex gap-2 items-center"><a class="underline text-teal-700 font-bold" target="_blank" rel="noopener" href="${mapUrl(w.p)}">Open in Maps</a>${act(w, "ok", "Confirm", "bg-teal-700 text-white")}${act(w, "delete", "Delete", "bg-slate-200")}</div></div>`).join("")}</details><div class="card p-3 space-y-2"><div class="flex gap-2">${[["day", "Today"], ["week", "Week"], ["month", "Month"]].map(([k, l]) => `<button onclick="setRange('${k}')" class="px-3 py-1.5 rounded-lg bg-slate-200 font-bold">${l}</button>`).join("")}</div>
     <div class="grid grid-cols-2 gap-2">${dateBox("From", "locf.from", locf.from)}${dateBox("To", "locf.to", locf.to)}</div>${searchBox("lName", "Search doctor name", locf.name, "locf.name")}
@@ -729,6 +741,30 @@ function logButton(d, date) {
   if (locating.has(c.id)) return `<button disabled class="px-3 py-1 rounded text-white font-bold" style="background:#6b7280">Logged ✓ saving location…</button>`;
   const st = c.loc?.st || "NONE"; // the colour at the moment of saving stays
   return `<button disabled class="px-3 py-1 rounded text-white font-bold" style="background:${LOC[st][1]}">Logged ✓ ${LOC[st][0]}</button>${st === "NEW" && locState(c) === "AT" ? " <b>✓ RM approved</b>" : ""}`;
+}
+function setActive(id, on) {
+  const d = db.doctors.find(x => x.id === id);
+  if (!d || (on ? currentUser.role !== "ADMIN" : currentUser.role === "MR")) return;
+  if (on) delete d.inactive;
+  else { const reason = prompt("Why deactivate " + d.name + "?"); if (!reason?.trim()) return; d.inactive = { by: currentUser.name, at: Date.now(), reason: reason.trim() }; }
+  document.getElementById("docInfo")?.remove(); saveDB((on ? "Activated " : "Deactivated ") + d.name); renderView();
+}
+function deleteDoctor(id) {
+  const d = db.doctors.find(x => x.id === id);
+  if (!d || currentUser.role !== "ADMIN" || !confirm("Delete " + d.name + " permanently? This cannot be undone. Saved calls stay in history.")) return;
+  (db.deleted = db.deleted || {})[id] = true;
+  db.doctors = db.doctors.filter(x => x.id !== id);
+  document.getElementById("docInfo")?.remove(); saveDB("Deleted doctor " + d.name); renderView();
+}
+function doctorControls(d) {
+  if (currentUser.role === "MR") return "";
+  const btn = (call, label, cls) => `<button type="button" onclick="${call}" class="flex-1 py-2.5 rounded-xl font-bold ${cls}">${label}</button>`;
+  const admin = currentUser.role === "ADMIN";
+  return (d.inactive ? `<p class="text-xs font-bold text-amber-800">Deactivated by ${esc(d.inactive.by)}: ${esc(d.inactive.reason)}</p>` : "") + `<div class="flex gap-2">${d.inactive ? (admin ? btn(`setActive('${d.id}',true)`, "Activate", "bg-teal-700 text-white") : "") : btn(`setActive('${d.id}',false)`, "Deactivate", "bg-amber-100 text-amber-900")}${admin ? btn(`deleteDoctor('${d.id}')`, "Delete", "bg-red-700 text-white") : ""}</div>`;
+}
+function inactiveList() {
+  const off = currentUser.role === "ADMIN" ? db.doctors.filter(d => d.inactive) : [];
+  return off.length ? `<details class="card p-3 text-sm"><summary class="font-extrabold">Deactivated doctors (${off.length})</summary>${off.map(d => `<button type="button" onclick="showDoctor('${d.id}')" class="block underline font-bold py-2">${esc(d.name)}</button>`).join("")}</details>` : "";
 }
 function placesHtml(d) {
   const boss = currentUser.role !== "MR";
@@ -826,7 +862,7 @@ function baseTabs(role) {
     { id: "rm_assign", label: "Assign & Monday Review" },
     { id: "coaching", label: "Learning" },
     { id: "quiz", label: "Quiz Scores" },
-    { id: "history", label: "Call History" },
+    
     { id: "plan", label: "Call Plan" },
     { id: "review", label: "Review" },
     { id: "competitors", label: "Competitors" },
@@ -938,7 +974,7 @@ function renderNode(u) {
 const RANK = { ADMIN: 0, BM: 1, SM: 2, RM: 3, MR: 4 };
 const userById = id => db.users.find(u => u.id === id);
 const teamOf = id => db.users.filter(u => u.parentId === id);
-const doctorsOf = id => db.doctors.filter(d => d.mrId === id).length;
+const doctorsOf = id => liveDocs().filter(d => d.mrId === id).length;
 const userOption = (u, sel) => `<option value="${u.id}" ${u.id === sel ? "selected" : ""}>${u.role} · ${esc(u.name)}${u.active === false ? " (inactive)" : ""}</option>`;
 
 function viewTree() {
@@ -1065,26 +1101,33 @@ function delUser(id) {
 }
 
 // DOCTORS + COLOR CODING + ADVANCED 1-100 DAILY/MONTHLY FILTERS
-function viewDoctors() {
+function viewDoctors() { return inactiveList() + doctorsBody(); }
+function doctorsBody() {
   const mrs = visibleMRs();
   const mrIds = mrs.map(m => m.id);
-  const scoped = db.doctors.filter(d => mrIds.includes(d.mrId));
+  const scoped = liveDocs().filter(d => mrIds.includes(d.mrId));
   // every dropdown lists only what exists under the OTHER filters
   const vals = {
     mrId: d => [d.mrId],
     city: d => [d.city],
+    specialty: d => [d.specialty],
     product: d => [...(d.ourProducts || []), d.p1, ...(d.products || []).map(l => l.product)],
     competitor: d => [d.compBrand, ...(d.products || []).flatMap(l => (l.comps || []).map(c => c.brand))],
     potential: d => [(d.potential || "").trim() ? d.potential : "MISSING"],
     colorMode: d => [classifyDoctor(d).key]
   };
   const keys = Object.keys(vals);
-  const match = (d, skip) => (d.name || "").toLowerCase().includes((filters.name || "").toLowerCase()) && keys.every(k => k === skip || filters[k] === "ALL" || vals[k](d).includes(filters[k]));
+  const match = (d, skip) => (d.name || "").toLowerCase().includes((filters.name || "").toLowerCase()) && keys.every(k => k === skip || filters[k] === "ALL" || filters[k].some(v => vals[k](d).includes(v)));
   const avail = k => new Set(scoped.filter(d => match(d, k)).flatMap(vals[k]).filter(Boolean));
   // after an edit or sync, drop a choice that no longer has any doctor
-  for (const k of keys) if (filters[k] !== "ALL" && !(avail(k).has(filters[k]) && scoped.some(d => match(d)))) filters[k] = "ALL";
+  // after an edit or sync, drop ticks that no longer have any doctor
+  for (const k of keys) if (filters[k] !== "ALL") { const have = avail(k), left = filters[k].filter(v => have.has(v)); filters[k] = left.length ? left : "ALL"; }
+  if (!scoped.some(d => match(d))) keys.forEach(k => filters[k] = "ALL");
   const filtered = scoped.filter(d => match(d));
-  const sel = (k, all, list) => { const have = avail(k); return `<select onchange="filters.${k}=this.value;renderView()" class="border rounded-lg p-2"><option value="ALL">${all}</option>${list.filter(([v]) => have.has(v)).map(([v, label]) => `<option value="${esc(v)}" ${filters[k] === v ? "selected" : ""}>${esc(label)}</option>`).join("")}</select>`; };
+  const sel = (k, all, list) => { const have = avail(k), on = filters[k] === "ALL" ? [] : filters[k];
+    return `<details class="border rounded-lg" ${openFilter === k ? "open" : ""}><summary class="p-2 cursor-pointer" onclick="openFilter=this.parentNode.open?'':'${k}'">${on.length ? `<b>${all.replace(/^(All|Any) /, "")} (${on.length})</b>` : all}</summary><div class="px-2 pb-2 overflow-y-auto" style="max-height:190px">
+    ${list.filter(([v]) => have.has(v)).map(([v, label]) => `<label class="flex gap-2 items-center py-1.5"><input type="checkbox" data-v="${esc(v)}" ${on.includes(v) ? "checked" : ""} onchange="tick('${k}',this.dataset.v,this.checked)" />${esc(label)}</label>`).join("")}
+    <button type="button" onclick="filters.${k}='ALL';renderView()" class="underline font-bold py-1">Clear</button></div></details>`; };
   const same = list => list.map(v => [v, v]);
 
   shownDoctors = filtered;
@@ -1109,9 +1152,11 @@ function viewDoctors() {
         </div>
       </div>
       <div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-2.5 text-xs">
+        <button type="button" onclick="clearFilters()" class="px-3 py-2 rounded-lg bg-slate-200 font-bold">Clear all filters</button>
         ${searchBox("fName", "Search doctor name", filters.name, "filters.name")}
         ${sel("mrId", "All MRs", mrs.map(m => [m.id, m.name]))}
         ${sel("city", "All Cities", same([...new Set(scoped.map(d => d.city))]))}
+        ${sel("specialty", "All Specialities", same([...new Set(scoped.map(d => d.specialty).filter(Boolean))].sort()))}
         ${sel("product", "All Products", same(db.settings.products))}
         ${sel("competitor", "All Competitors", same([...new Set(scoped.flatMap(vals.competitor).filter(Boolean))]))}
         ${sel("potential", "Any Potential", [["MISSING", "Missing (White)"], ...same(["High", "Medium", "Low"])])}
@@ -1169,7 +1214,7 @@ function downloadDoctors() {
   const ids = visibleMRs().map(m => m.id);
   const list = shownDoctors;
   // no doctors added yet: the file holds only the headings, for filling and uploading
-  if (!list.length && db.doctors.some(d => ids.includes(d.mrId))) return alert("No doctors to download.");
+  if (!list.length && liveDocs().some(d => ids.includes(d.mrId))) return alert("No doctors to download.");
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([COLS, ...doctorRows(list)]), "Doctors");
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Field","How to fill"], ...INFO, ["Products", db.settings.products.join("; ")]]), "How to fill");
@@ -1261,7 +1306,7 @@ function openDoctor(id) {
   if (!lines) lines = (d.ourProducts || []).map(p => ({ product: p, ours: true })).concat(d.compBrand ? [{ product: d.p1 || "", comps: [{ brand: d.compBrand, packs: d.compPacksMonthly }] }] : []);
   const names = [...new Set([...db.settings.products, ...lines.map(l => l.product)].filter(Boolean))];
   const saved = n => { const l = lines.find(x => x.product === n); return l && { ...l, priority: l.priority || (d.p1 === n && !lines.some(x => x.priority) ? 1 : "") }; };
-  const all = db.doctors.filter(x => mine(x.mrId)).flatMap(x => (x.products || []).flatMap(l => l.comps || []));
+  const all = liveDocs().filter(x => mine(x.mrId)).flatMap(x => (x.products || []).flatMap(l => l.comps || []));
   const options = v => [...new Set(v.filter(Boolean))].map(x => `<option value="${esc(x)}"></option>`).join("");
   document.getElementById("docModal")?.remove();
   document.body.insertAdjacentHTML("beforeend", `<div id="docModal" class="fixed inset-0 modal-bg z-50 overflow-y-auto p-3"><form onsubmit="storeDoctor(event,'${d.id || ""}')" class="bg-white rounded-2xl max-w-xl mx-auto p-5 space-y-2 text-sm">
@@ -1366,7 +1411,7 @@ function importExcel(e) {
 const SCRIPT_LIMIT = 3;
 const myScripts = () => Object.entries(db.guides || {}).filter(([k]) => k.startsWith("script_" + currentUser.id + "_") && k.endsWith("_" + todayStr())).map(x => x[1]).sort((a, b) => b.at - a.at);
 function scriptCard() {
-  const docs = db.doctors.filter(d => visibleMRs().some(m => m.id === d.mrId)).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  const docs = liveDocs().filter(d => visibleMRs().some(m => m.id === d.mrId)).sort((a, b) => String(a.name).localeCompare(String(b.name)));
   const made = myScripts(), left = Math.max(0, SCRIPT_LIMIT - made.length);
   const sel = (id, list) => `<select id="${id}" class="border rounded-lg p-2 w-full">${list}</select>`;
   return `<div class="card p-5 space-y-2 text-sm"><h3 class="font-extrabold">Doctor call script</h3>
@@ -1437,11 +1482,68 @@ function savedCard() {
 }
 
 let learnView = null;
+// ===== ADMIN CARDS =====
+const BOXES = { learn: ["MR Learning", "#7e22ce", 1], update: ["New Update", "#1d4ed8", 7], info: ["Today Information", "#c2410c", 1] };
+let cardDraft = { box: "learn", subject: "", info: "", options: [], date: "", id: "" }, histOpen = false;
+function announceCards() {
+  const t = todayStr();
+  return records("announce").filter(a => BOXES[a.box] && a.date <= t && t < addDays(a.date, BOXES[a.box][2])).map(a => { const [label, colour] = BOXES[a.box];
+    return `<div class="card p-4 mb-3 text-sm" style="border-left:8px solid ${colour}"><span class="rounded px-2 py-0.5 text-xs font-bold" style="background:${colour};color:#fff">${label}</span><h3 class="font-extrabold mt-1" style="color:${colour}">${esc(a.subject)}</h3><p class="whitespace-pre-wrap">${esc(a.text)}</p></div>`; }).join("");
+}
+function announceAdmin() {
+  const inp = "w-full border rounded-xl p-2.5";
+  return `<div class="card p-4 mb-3 space-y-2 text-sm"><h3 class="font-extrabold">Publish a card</h3>
+    <select onchange="cardDraft.box=this.value" class="${inp}">${Object.entries(BOXES).map(([k, v]) => `<option value="${k}" ${cardDraft.box === k ? "selected" : ""}>${v[0]}</option>`).join("")}</select>
+    <input placeholder="Subject" value="${esc(cardDraft.subject)}" oninput="cardDraft.subject=this.value" class="${inp}" />
+    <textarea rows="4" placeholder="Your information" oninput="cardDraft.info=this.value" class="${inp}">${esc(cardDraft.info)}</textarea>
+    <button onclick="makeOptions(this)" class="w-full py-2 rounded-xl bg-slate-800 text-white font-bold">AI: make 5 short versions</button>
+    ${cardDraft.options.map((o, i) => `<div class="flex gap-2"><input type="checkbox" ${o.on ? "checked" : ""} onchange="cardDraft.options[${i}].on=this.checked" aria-label="Select version ${i + 1}" /><textarea rows="3" oninput="cardDraft.options[${i}].text=this.value" class="${inp}">${esc(o.text)}</textarea></div>`).join("")}
+    <label class="block font-bold">Live date<input type="date" value="${cardDraft.date || todayStr()}" onchange="cardDraft.date=this.value" class="${inp}" /></label>
+    <button onclick="publishCard()" class="w-full py-2.5 rounded-xl bg-teal-700 text-white font-bold">Publish</button>
+    ${records("announce").slice().reverse().slice(0, 10).map(a => `<div class="border rounded-lg p-2"><b>${esc(a.subject)}</b> • ${esc(BOXES[a.box]?.[0] || "")} • ${esc(a.date)} <button onclick="editCard('${a.id}')" class="underline font-bold">Edit</button> <button onclick="removeCard('${a.id}')" class="underline font-bold text-red-700">Remove</button></div>`).join("")}</div>`;
+}
+async function makeOptions(btn) {
+  if (!cardDraft.info.trim()) return alert("Write your information first.");
+  btn.disabled = true; btn.textContent = "Writing…";
+  try {
+    const res = await geminiFetch(db.settings.geminiModel, { generationConfig: { responseMimeType: "application/json", maxOutputTokens: 4000 }, contents: [{ parts: [{ text: "Rewrite this information for pharma sales reps as 5 different short versions in easy words, at most 40 words each, in the same language. Use only the facts given; add no figures or claims. Return a JSON array of 5 strings.\n\n" + cardDraft.info }] }] });
+    if (!res.ok) throw new Error();
+    cardDraft.options = JSON.parse((await res.json()).candidates[0].content.parts.map(p => p.text || "").join("")).slice(0, 5).map(text => ({ text: String(text), on: false }));
+  } catch (e) { alert("AI could not answer. You can publish your own text."); }
+  renderView();
+}
+function publishCard() {
+  if (currentUser.role !== "ADMIN") return;
+  const chosen = cardDraft.options.filter(o => o.on).map(o => o.text.trim()).filter(Boolean);
+  const text = chosen.length ? chosen.join("\n\n") : cardDraft.info.trim();
+  if (!cardDraft.subject.trim() || !text) return alert("Enter the subject and information.");
+  putRecord({ id: cardDraft.id || uid("card"), type: "announce", mrId: "", box: cardDraft.box, subject: cardDraft.subject.trim(), text, date: cardDraft.date || todayStr() });
+  cardDraft = { box: cardDraft.box, subject: "", info: "", options: [], date: "", id: "" };
+  saveDB("Published card"); renderView();
+}
+function editCard(id) { const a = records("announce").find(x => x.id === id); cardDraft = { box: a.box, subject: a.subject, info: a.text, options: [], date: a.date, id }; renderView(); window.scrollTo(0, 0); }
+function removeCard(id) {
+  if (currentUser.role !== "ADMIN" || !confirm("Remove this card?")) return;
+  (db.deleted = db.deleted || {})[id] = true; db.weeklyPlans = db.weeklyPlans.filter(x => x.id !== id); saveDB("Removed card"); renderView();
+}
+// ===== ADMIN: EDIT A DOCTOR'S GUIDE =====
+function guideEditor(d) {
+  if (currentUser.role !== "ADMIN") return "";
+  const box = (id, label, value, rows) => `<label class="block text-xs font-bold">${label}<textarea id="${id}" rows="${rows}" class="w-full border rounded-lg p-2 font-normal">${esc(value || "")}</textarea></label>`;
+  return box("gNote", "Admin note (shows on every guide)", d.adminNote, 2) + box("gText", "Today's guide", db.guides?.[d.id + todayStr()]?.text, 6) + `<button type="button" onclick="saveGuide('${d.id}')" class="w-full py-2 rounded-xl bg-slate-800 text-white font-bold">Save guide and note</button>`;
+}
+function saveGuide(id) {
+  const d = db.doctors.find(x => x.id === id); if (!d || currentUser.role !== "ADMIN") return;
+  const v = x => document.getElementById(x).value.trim(), key = id + todayStr(), text = v("gText");
+  d.adminNote = v("gNote");
+  if (text && text !== (db.guides?.[key]?.text || "").trim()) (db.guides = db.guides || {})[key] = { text: "Edited by Admin\n" + text.replace(/^Edited by Admin\n/, ""), v: 2, at: Date.now() };
+  saveDB("Edited guide for " + d.name); renderView(); alert("Saved.");
+}
 function viewCoaching() {
   const mr = currentUser.role === "MR", who = mr ? "mr" : learnView || audience();
   const pick = mr ? "" : `<div class="flex gap-2 mb-3">${[["rm", "Manager learning"], ["mr", "MR learning"]].map(([k, label]) => `<button onclick="learnView='${k}';renderView()" class="px-4 py-2 rounded-xl text-xs font-bold ${who === k ? "tab-active" : "bg-slate-100"}">${label}</button>`).join("")}</div>`;
   const tools = audience() === "mr" ? `<div class="mt-4">${scriptCard()}</div>` : "";
-  return pick + dailyCard(who) + tools + savedCard();
+  return announceCards() + pick + dailyCard(who) + tools + savedCard();
 }
 const SUBS = [
   ["Epidemiology & disease burden","Anatomy & pathophysiology","Etiology & risk factors","Clinical presentation & diagnosis","Current standard of care & guidelines","Unmet medical needs"],
@@ -1647,7 +1749,7 @@ function topicStatus(group, t) {
 const smallBtn = (label, click, on) => `<button type="button" onclick="${click}" class="px-3 py-1.5 rounded-lg text-xs font-bold ${on ? "tab-active" : "bg-slate-100"}">${label}</button>`;
 function viewTopics() {
   if (currentUser.role !== "ADMIN") return "";
-  return `<div class="card p-4 space-y-3 text-sm"><h3 class="font-extrabold">Learning Topics (Admin only)</h3>
+  return announceAdmin() + `<div class="card p-4 space-y-3 text-sm"><h3 class="font-extrabold">Learning Topics (Admin only)</h3>
     <div class="flex flex-wrap gap-2">${smallBtn("📅 This week", "openPlanner()", true)}${smallBtn("+ Add topic", "editTopic()", true)}${smallBtn("📰 News (" + records("news").filter(n => !hiddenKey(n.id)).length + ")", "showNews=!showNews;renderView()", showNews)}</div>
     ${showNews ? newsAdmin() : ""}
     <div class="flex flex-wrap gap-2">${GROUPS.map(([k, l]) => smallBtn(l + "s", `topicGroup='${k}';renderView()`, topicGroup === k)).join("")}</div>
@@ -1900,7 +2002,9 @@ function addCorrection(callId) {
   c.corrections = [...(c.corrections || []), { at: Date.now(), text }];
   saveDB("Added call correction"); renderView(); if (document.getElementById("callModal")) drawPast();
 }
+const loggedToday = id => db.calls.some(c => c.doctorId === id && c.mrId === currentUser.id && c.date === todayStr());
 function openCall(id, old) {
+  if (!old && loggedToday(id)) return alert("Logged. A call for this doctor is already saved today.");
   const d = db.doctors.find(x => x.id === id);
   if (!old && (!d || d.mrId !== currentUser.id)) return;
   qc = { name: old?.doctorName, id, status: "Commitment Given", items: {}, all: !d || !doctorProducts(d).length, why: "Doctor on leave", reason: "", notes: "" };
@@ -1972,16 +2076,16 @@ function findDoctor(q) {
   document.getElementById("noDoctor").classList.toggle("hidden", !q || shown > 0);
 }
 function viewCalls() {
-  const docs = db.doctors.filter(d => d.mrId === currentUser.id);
+  const docs = liveDocs().filter(d => d.mrId === currentUser.id);
   const calls = db.calls.filter(c => c.mrId === currentUser.id).slice(-50).reverse();
   const today = planItems(todayStr(), todayStr()).map(p => docs.find(d => d.id === p.doctorId)).filter(Boolean);
   const done = id => calls.some(c => c.doctorId === id && c.date === todayStr());
   return `<div class="grid lg:grid-cols-2 gap-4">
     <div class="card p-4 space-y-3 text-sm">
       <h3 class="font-extrabold text-base">Log a call</h3>
-      ${today.length ? `<div class="flex flex-wrap gap-2">${today.map(d => `<button onclick="openCall('${d.id}')" class="px-3 py-2 rounded-xl text-xs font-bold ${done(d.id) ? "bg-emerald-100" : "bg-slate-100"}">${done(d.id) ? "✓ " : ""}${esc(d.name)}</button>`).join("")}</div>` : ""}
+      ${today.length ? `<div class="flex flex-wrap gap-2">${today.map(d => `<button ${loggedToday(d.id) ? "disabled" : ""} onclick="openCall('${d.id}')" class="px-3 py-2 rounded-xl text-xs font-bold ${done(d.id) ? "bg-emerald-100" : "bg-slate-100"}">${done(d.id) ? "✓ " : ""}${esc(d.name)}${loggedToday(d.id) ? " • Logged ✓" : " • Log call"}</button>`).join("")}</div>` : ""}
       <input type="search" oninput="findDoctor(this.value)" placeholder="Search doctor: name, city or specialty" class="border rounded-xl p-2 w-full" />
-      <div class="space-y-1">${docs.map(d => `<button onclick="openCall('${d.id}')" class="found hidden w-full text-left border rounded-lg p-2" data-text="${esc([d.name, d.city, d.specialty].filter(Boolean).join(" ").toLowerCase())}"><b>${esc(d.name)}</b> <span class="text-xs text-slate-500">${esc([d.city, d.specialty].filter(Boolean).join(" • "))}</span></button>`).join("")}</div>
+      <div class="space-y-1">${docs.map(d => `<button ${loggedToday(d.id) ? "disabled" : ""} onclick="openCall('${d.id}')" class="found hidden w-full text-left border rounded-lg p-2" data-text="${esc([d.name, d.city, d.specialty].filter(Boolean).join(" ").toLowerCase())}"><b>${esc(d.name)}</b> <span class="text-xs text-slate-500">${esc([d.city, d.specialty].filter(Boolean).join(" • "))}</span>${loggedToday(d.id) ? " <b>Logged ✓</b>" : ""}</button>`).join("")}</div>
       <p id="noDoctor" class="hidden text-slate-500">No doctor found.</p>
     </div>
     <div class="card p-4 space-y-2 max-h-[520px] overflow-y-auto"><h3 class="font-extrabold text-base">Call History</h3>${calls.map(c => `<div class="p-3 rounded-xl border bg-slate-50 text-xs"><b>${esc(c.doctorName)}</b> • ${esc(c.product || c.status)} <span class="float-right text-slate-400">${esc(c.date)}</span><div class="text-slate-600 mt-1 whitespace-pre-wrap">${esc(c.notes)}</div>${stamp(c)}${callLoc(c)}<div class="flex gap-2 mt-2"><button type="button" onclick="addCorrection('${c.id}')" class="px-3 py-1.5 rounded-lg bg-slate-200 font-bold">Add correction</button></div></div>`).join("") || "<p class='text-sm text-slate-500'>No calls yet.</p>"}</div>
@@ -2253,6 +2357,8 @@ function showDoctor(id) {
     ${row("City", d.city)}${row("Disease treated", d.disease)}${row("Profile", d.profile)}
     ${productSummary(d)}
     ${placesHtml(d)}
+    ${guideEditor(d)}
+    ${doctorControls(d)}
     <h4 class="font-bold pt-2">Last 2 calls</h4>
     ${calls.slice(0, 2).map(callRow).join("") || "<p>No calls logged yet.</p>"}
     <button onclick="histFrom=histTo='';openHistory('${d.id}')" class="w-full py-2 rounded-xl bg-slate-800 text-white font-bold">History (by date)</button>
@@ -2260,18 +2366,20 @@ function showDoctor(id) {
   </div></div>`);
 }
 const addDays = (d, n) => new Date(Date.parse(d) + n * 86400000).toISOString().slice(0, 10);
+const liveDocs = () => db.doctors.filter(d => !d.inactive);
+const isInactive = id => !!db.doctors.find(d => d.id === id)?.inactive;
 function planItems(from, to) {
   const ids = visibleMRs().map(m => m.id), seen = new Set();
   const manual = db.weeklyPlans.filter(p => p.type === "call");
   const strategy = db.assignments.filter(a => a.doctorId);
   return [...manual, ...strategy.map(a => ({ mrId: a.toId, doctorId: a.doctorId, date: a.date }))]
-    .filter(p => ids.includes(p.mrId) && p.date >= from && p.date <= to && !seen.has(p.doctorId + p.date) && seen.add(p.doctorId + p.date))
+    .filter(p => !isInactive(p.doctorId) && ids.includes(p.mrId) && p.date >= from && p.date <= to && !seen.has(p.doctorId + p.date) && seen.add(p.doctorId + p.date))
     .sort((a, b) => a.date.localeCompare(b.date));
 }
 const five = t => { const w = String(t).trim().split(/\s+/); return w.slice(0, 5).join(" ") + (w.length > 5 ? "…" : ""); };
 // hides a heading that has nothing under it, also in guides made earlier
 const noEmptySteps = t => t.replace(/^\d+[.)]? [A-Z][A-Z ,&-]+:?[ \t]*\n(?=\s*(\d+[.)]? [A-Z]{3}|SOURCES|No sources)|\s*(?![\s\S]))/gm, "");
-const withEvidence = (d, text) => noEmptySteps(text);
+const withEvidence = (d, text) => (d.adminNote ? "ADMIN NOTE: " + d.adminNote + "\n\n" : "") + noEmptySteps(text);
 // full saved trials, closed by default, for study outside the call guide
 function trialsBox(d) {
   const all = evidence(), products = [...new Set([d.p1, ...(d.products || []).map(l => l.product)].filter(Boolean))].slice(0, 3);
@@ -2326,7 +2434,7 @@ async function planDetail(btn, id, date) {
     await syncToSheet(); // another phone or the night run may have made it already
     if (saved()) { btn.disabled = false; renderView(); return; }
     const found = await research(d);
-    const r = await geminiFetch(db.settings.geminiModel, { generationConfig: { maxOutputTokens: 6000 }, contents: [{ parts: [{ text: `Guide a pharma rep through a ${box.querySelector(".len").value} doctor call. Plain text, no markdown. SPECIALTY RULE, stricter than anything else: discuss only an approved use that this doctor specialty treats. Approved uses of the originator molecules: adalimumab: RA, psoriatic arthritis, ankylosing spondylitis, Crohn disease, ulcerative colitis, psoriasis, hidradenitis suppurativa, uveitis. upadacitinib: RA, psoriatic arthritis, ankylosing spondylitis, Crohn disease, ulcerative colitis, atopic dermatitis. tofacitinib: RA, psoriatic arthritis, ankylosing spondylitis, ulcerative colitis, no skin disease. rituximab: lymphoma, CLL, RA, GPA and MPA, pemphigus vulgaris. denosumab: 60 mg osteoporosis, 120 mg bone metastases and giant cell tumour. bevacizumab: cancers. filgrastim: neutropenia. A dermatologist is told only about skin disease and psoriatic arthritis, never about RA. Use saved evidence only when it studies that same disease. If none of the products has an approved use for this specialty, say so under KEY MESSAGE and do not promote it. Some ORTHOPAEDIC doctors also practise rheumatology and treat rheumatoid arthritis (RA) and ankylosing spondylitis (AS). For them these are allowed uses: adalimumab and upadacitinib and tofacitinib for RA and AS, rituximab for RA. Pick RA or AS when the doctor disease, profile, products or recent calls point to it. ORTHOPAEDIC doctors have two separate uses: osteoporosis with denosumab 60 mg every 6 months, and giant cell tumour of bone (GCTB) with denosumab 120 mg. Never mix the two strengths. For GCTB: adults and skeletally mature adolescents whose tumour is unresectable or where surgery would cause severe morbidity; 120 mg every 4 weeks with extra 120 mg doses on days 8 and 15 of the first month; calcium and vitamin D; safety points are low calcium, jaw osteonecrosis, high calcium or multiple vertebral fractures after stopping, and not in pregnancy. Choose GCTB or osteoporosis from the doctor profile, products and recent calls. Choose the steps for THIS doctor from specialty, potential, products, recent calls and manager strategy. Always include OPENING, KEY MESSAGE AND EVIDENCE and GAINING COMMITMENT. Add PRE-CALL, PROBING, COMMUNICATION AND LISTENING, OBJECTION HANDLING, CLOSING or POST-CALL only when useful for this doctor: handle an objection raised before, go deeper for high potential, keep it short for low potential, probe more for a doctor with no history. Number the chosen headings 1, 2, 3 in order, never print a heading without content, and give 1 short line under each with the exact words or action. Under KEY MESSAGE AND EVIDENCE always give one line starting KEY MESSAGE: for the priority product. Add one more line starting EVIDENCE: only when this call needs it: first discussion of the product with this doctor, the doctor asked for proof or doubted efficacy or safety, or the manager strategy asks for it. Leave it out for a routine follow-up, a price or availability issue, or a doctor already prescribing well with nothing new to share. The evidence line is one short sentence with the study name and main result, matching the doctor's concern, taken from the saved evidence where it fits; if none fits, use a well-established published study of the same molecule and start the line EVIDENCE (AI answer, verify before quoting):. Do not mention trials under any other heading. Never invent studies, figures or references. Follow the manager strategy if given. We have no samples, literature or printed material: never suggest giving, leaving, dropping or promising any. If the doctor asks for them, give one polite line saying they are not available, then a next step using verbal discussion of the evidence or a follow-up visit. Saved evidence: ${JSON.stringify([...new Set([d.p1, ...(d.products || []).map(l => l.product)])].flatMap(n => evidence()[n] || []))}. Manager strategy: ${db.assignments.find(a => a.doctorId === id && a.date === date)?.details || "none"}. Doctor: ${JSON.stringify({ specialty: d.specialty, potential: d.potential, products: d.products, priority: d.p1, disease: d.disease, profile: d.profile, hospital: d.hospital, adminApprovedUses: (db.settings.catalog || []).filter(x => [d.p1].concat((d.products || []).map(l => l.product)).indexOf(x.name) >= 0 && x.uses).map(x => x.name + ': ' + x.uses) })}. Recent calls: ${JSON.stringify(db.calls.filter(c => c.doctorId === id).slice(-3).map(c => ({ date: c.date, product: c.product, status: c.status, notes: c.notes })))}.${found ? " Today search results, use for EVIDENCE when they fit this doctor: " + found.text : ""}` }] }] });
+    const r = await geminiFetch(db.settings.geminiModel, { generationConfig: { maxOutputTokens: 6000 }, contents: [{ parts: [{ text: `Guide a pharma rep through a ${box.querySelector(".len").value} doctor call. Plain text, no markdown. SPECIALTY RULE, stricter than anything else: discuss only an approved use that this doctor specialty treats. Approved uses of the originator molecules: adalimumab: RA, psoriatic arthritis, ankylosing spondylitis, Crohn disease, ulcerative colitis, psoriasis, hidradenitis suppurativa, uveitis. upadacitinib: RA, psoriatic arthritis, ankylosing spondylitis, Crohn disease, ulcerative colitis, atopic dermatitis. tofacitinib: RA, psoriatic arthritis, ankylosing spondylitis, ulcerative colitis, no skin disease. rituximab: lymphoma, CLL, RA, GPA and MPA, pemphigus vulgaris. denosumab: 60 mg osteoporosis, 120 mg bone metastases and giant cell tumour. bevacizumab: cancers. filgrastim: neutropenia. A dermatologist is told only about skin disease and psoriatic arthritis, never about RA. Use saved evidence only when it studies that same disease. If none of the products has an approved use for this specialty, say so under KEY MESSAGE and do not promote it. Some ORTHOPAEDIC doctors also practise rheumatology and treat rheumatoid arthritis (RA) and ankylosing spondylitis (AS). For them these are allowed uses: adalimumab and upadacitinib and tofacitinib for RA and AS, rituximab for RA. Pick RA or AS when the doctor disease, profile, products or recent calls point to it. ORTHOPAEDIC doctors have two separate uses: osteoporosis with denosumab 60 mg every 6 months, and giant cell tumour of bone (GCTB) with denosumab 120 mg. Never mix the two strengths. For GCTB: adults and skeletally mature adolescents whose tumour is unresectable or where surgery would cause severe morbidity; 120 mg every 4 weeks with extra 120 mg doses on days 8 and 15 of the first month; calcium and vitamin D; safety points are low calcium, jaw osteonecrosis, high calcium or multiple vertebral fractures after stopping, and not in pregnancy. Choose GCTB or osteoporosis from the doctor profile, products and recent calls. OVERRIDE for internal medicine, general medicine or medicine physicians, and any doctor for whom none of our products has an approved use, unless their profile, disease or recent calls show they treat one of those diseases: give only OPENING, PROBING, COMMUNICATION AND LISTENING and GAINING COMMITMENT, with no KEY MESSAGE, no EVIDENCE and no product promotion. PROBING asks 3 short questions about patients they see with osteoporosis, arthritis, skin or bowel disease or low neutrophils, and whom they refer them to. COMMITMENT is only a follow up. Choose the steps for THIS doctor from specialty, potential, products, recent calls and manager strategy. Always include OPENING, KEY MESSAGE AND EVIDENCE and GAINING COMMITMENT. Add PRE-CALL, PROBING, COMMUNICATION AND LISTENING, OBJECTION HANDLING, CLOSING or POST-CALL only when useful for this doctor: handle an objection raised before, go deeper for high potential, keep it short for low potential, probe more for a doctor with no history. Number the chosen headings 1, 2, 3 in order, never print a heading without content, and give 1 short line under each with the exact words or action. Under KEY MESSAGE AND EVIDENCE always give one line starting KEY MESSAGE: for the priority product. Add one more line starting EVIDENCE: only when this call needs it: first discussion of the product with this doctor, the doctor asked for proof or doubted efficacy or safety, or the manager strategy asks for it. Leave it out for a routine follow-up, a price or availability issue, or a doctor already prescribing well with nothing new to share. The evidence line is one short sentence with the study name and main result, matching the doctor's concern, taken from the saved evidence where it fits; if none fits, use a well-established published study of the same molecule and start the line EVIDENCE (AI answer, verify before quoting):. Do not mention trials under any other heading. Never invent studies, figures or references. Follow the manager strategy if given. We have no samples, literature or printed material: never suggest giving, leaving, dropping or promising any. If the doctor asks for them, give one polite line saying they are not available, then a next step using verbal discussion of the evidence or a follow-up visit. Saved evidence: ${JSON.stringify([...new Set([d.p1, ...(d.products || []).map(l => l.product)])].flatMap(n => evidence()[n] || []))}. Manager strategy: ${db.assignments.find(a => a.doctorId === id && a.date === date)?.details || "none"}. Doctor: ${JSON.stringify({ specialty: d.specialty, potential: d.potential, products: d.products, priority: d.p1, disease: d.disease, profile: d.profile, hospital: d.hospital, adminApprovedUses: (db.settings.catalog || []).filter(x => [d.p1].concat((d.products || []).map(l => l.product)).indexOf(x.name) >= 0 && x.uses).map(x => x.name + ': ' + x.uses) })}. Recent calls: ${JSON.stringify(db.calls.filter(c => c.doctorId === id).slice(-3).map(c => ({ date: c.date, product: c.product, status: c.status, notes: c.notes })))}.${found ? " Today search results, use for EVIDENCE when they fit this doctor: " + found.text : ""}` }] }] });
     if (!r.ok) throw new Error("Gemini error: " + (await r.text()).slice(0, 160));
     const c = (await r.json()).candidates?.[0];
     const text = (c?.content?.parts || []).map(p => p.text || "").join("").trim();
@@ -2350,7 +2458,7 @@ const mondayOf = d => addDays(d, -((new Date(d).getUTCDay() + 6) % 7));
 const dayName = d => ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][new Date(d).getUTCDay()];
 const nice = d => dayName(d) + " " + Number(d.slice(8)) + "/" + Number(d.slice(5, 7));
 let planWeek = null, planDay = null, planMr = "ALL", pickSet = new Set();
-const planDoctors = () => db.doctors.filter(d => visibleMRs().some(m => m.id === d.mrId) && (planMr === "ALL" || d.mrId === planMr));
+const planDoctors = () => liveDocs().filter(d => visibleMRs().some(m => m.id === d.mrId) && (planMr === "ALL" || d.mrId === planMr));
 const planFor = (from, to) => planItems(from, to).filter(p => planMr === "ALL" || p.mrId === planMr);
 const isStrategy = p => db.assignments.some(a => a.doctorId === p.doctorId && a.date === p.date);
 const planned = (doctorId, date) => db.weeklyPlans.some(p => p.type === "call" && p.doctorId === doctorId && p.date === date) || db.assignments.some(a => a.doctorId === doctorId && a.date === date);
@@ -2501,7 +2609,7 @@ function viewMonth() {
 }
 // one label per doctor: the name, plus the city only when two names match
 function weekLabels(mr) {
-  const docs = db.doctors.filter(d => d.mrId === mr), count = {}, used = new Set();
+  const docs = liveDocs().filter(d => d.mrId === mr), count = {}, used = new Set();
   docs.forEach(d => count[d.name] = (count[d.name] || 0) + 1);
   return new Map(docs.map(d => { const base = count[d.name] > 1 ? `${d.name} - ${d.city || ""}` : d.name; let l = base, n = 2; while (used.has(l.trim().toLowerCase())) l = `${base} (${n++})`; used.add(l.trim().toLowerCase()); return [d.id, l.trim()]; }));
 }
@@ -2598,7 +2706,7 @@ function rvRange(type, back) {
   }
 }
 function reviewData(mrIds) {
-  const docs = db.doctors.filter(d => mrIds.includes(d.mrId));
+  const docs = liveDocs().filter(d => mrIds.includes(d.mrId));
   // A visit is one doctor on one day; "Not Available" is not a meeting
   const met = db.calls.filter(c => c.status !== "Not Available"), dates = {}, last = {};
   met.forEach(c => {
@@ -2651,8 +2759,8 @@ function planDone() {
   return items.filter(p => db.calls.some(c => c.doctorId === p.doctorId && c.date === p.date && c.status !== "Not Available")).length + "/" + items.length;
 }
 function viewMrHome() {
-  const docs = db.doctors.filter(d=>d.mrId===currentUser.id), calls = db.calls.filter(c=>c.mrId===currentUser.id&&c.date===todayStr()), tasks = db.assignments.filter(a=>a.toId===currentUser.id&&a.status==="PENDING"), plan = db.weeklyPlans.filter(p=>p.mrId===currentUser.id&&!p.type).slice(-1)[0];
-  return hero() + newsCard() + counters([["Today's plan done", planDone()], ["Calls today", calls.length], ["Pending tasks", tasks.length], ["Doctors", docs.length]]) + tint("plan-tint", todayPanel()) + tint("learn-tint", dailyCard("mr", true)) +
+  const docs = liveDocs().filter(d=>d.mrId===currentUser.id), calls = db.calls.filter(c=>c.mrId===currentUser.id&&c.date===todayStr()), tasks = db.assignments.filter(a=>a.toId===currentUser.id&&a.status==="PENDING"), plan = db.weeklyPlans.filter(p=>p.mrId===currentUser.id&&!p.type).slice(-1)[0];
+  return hero() + announceCards() + newsCard() + counters([["Today's plan done", planDone()], ["Calls today", calls.length], ["Pending tasks", tasks.length], ["Doctors", docs.length]]) + tint("plan-tint", todayPanel()) + tint("learn-tint", dailyCard("mr", true)) +
     `<details class="card week-tint p-4"><summary class="font-extrabold">Weekly plan summary</summary><pre class="mt-2 text-xs whitespace-pre-wrap">${esc(plan?.summary || "Prepared automatically on Saturday.")}</pre></details>`;
 }
 let planBusy = false, planTried = 0;
@@ -2663,7 +2771,7 @@ async function genPlan() {
   const id = "wp_" + currentUser.id + "_" + d.toDateString().replace(/ /g, "");
   if (db.weeklyPlans.some(p => p.id === id)) return;
   planBusy = true; planTried = Date.now();
-  const docs = db.doctors.filter(d=>d.mrId===currentUser.id).slice(0,20), calls = db.calls.filter(c=>c.mrId===currentUser.id).slice(-25);
+  const docs = liveDocs().filter(d=>d.mrId===currentUser.id).slice(0,20), calls = db.calls.filter(c=>c.mrId===currentUser.id).slice(-25);
   const summary = await callGemini(`Build concise next-week plan for ${currentUser.name}. Doctors: ${JSON.stringify(docs.map(d=>({n:d.name,p1:d.p1,pot:d.potential})))}. Calls: ${JSON.stringify(calls.map(c=>({dr:c.doctorName,st:c.status,n:c.notes})))}.`, 800);
   db.weeklyPlans.push({ id, mrId: currentUser.id, weekStart: todayStr(), summary }); saveDB("Compiled weekly plan");
   if (!formBusy()) renderView();
@@ -2673,7 +2781,7 @@ setInterval(() => genPlan().catch(() => { planBusy = false; }), 60000);
 
 function viewMgrHome() {
   const mrs = visibleMRs(), ids = mrs.map(m=>m.id);
-  return hero() + newsCard() + counters([["MRs", mrs.length], ["Calls today", db.calls.filter(c => ids.includes(c.mrId) && c.date === todayStr()).length], ["Pending tasks", db.assignments.filter(a => ids.includes(a.toId) && a.status === "PENDING").length], ["Doctors", db.doctors.filter(d => ids.includes(d.mrId)).length]]) + tint("plan-tint", todayPanel()) + tint("learn-tint", dailyCard(audience(), true));
+  return hero() + announceCards() + newsCard() + counters([["MRs", mrs.length], ["Calls today", db.calls.filter(c => ids.includes(c.mrId) && c.date === todayStr()).length], ["Pending tasks", db.assignments.filter(a => ids.includes(a.toId) && a.status === "PENDING").length], ["Doctors", liveDocs().filter(d => ids.includes(d.mrId)).length]]) + tint("plan-tint", todayPanel()) + tint("learn-tint", dailyCard(audience(), true));
 }
 
 function viewHistory() {
